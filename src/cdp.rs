@@ -55,6 +55,9 @@ pub const INSPECT_EXPR: &str = r#"(() => {
         liveBlurScrollerCount: liveBlurScrollers.length,
         hasLiveBlurRule,
         settingsTriggerPresent: Boolean(document.getElementById('agy-custom-theme-sidebar-btn')),
+        quotaWidgetPresent: Boolean(document.getElementById('agy-quota-sidebar-widget')),
+        quotaGroupCount: document.querySelectorAll('#agy-quota-sidebar-widget .agy-quota-group').length,
+        themedSurfaceCount: document.querySelectorAll('[data-agy-themed-surface]').length,
         composerPresent: Boolean(document.querySelector('div.relative.flex.flex-col.rounded-lg.border')),
     };
 })()"#;

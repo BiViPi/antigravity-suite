@@ -1,6 +1,16 @@
 # Antigravity Custom Theme Engine — Rust Edition (`agy-theme`)
 
-Bản viết lại hoàn toàn bằng **Rust thuần** từ [antigravity-custom-theme-skill](https://github.com/giakiet22102006/antigravity-custom-theme-skill) nhằm đạt **tốc độ biên dịch tức thì** và **tiết kiệm RAM tối đa** — loại bỏ hoàn toàn yêu cầu cài Node.js >= 22, Python 3.9+, Pillow, và `wscript.exe`/`silent-start.vbs`.
+> **Bản Fork mở rộng** từ repository Rust gốc [**chinhzz108/antigravity-custom-theme-rust**](https://github.com/chinhzz108/antigravity-custom-theme-rust) (vốn được viết lại hoàn toàn bằng **Rust thuần** từ [**giakiet22102006/antigravity-custom-theme-skill**](https://github.com/giakiet22102006/antigravity-custom-theme-skill) nhằm đạt tốc độ biên dịch tức thì và tiết kiệm RAM tối đa — loại bỏ hoàn toàn yêu cầu cài Node.js >= 22, Python 3.9+, Pillow, và `wscript.exe`/`silent-start.vbs`).
+
+## Tính năng bổ sung trong bản Fork này
+
+1. **Sidebar Quota Widget (ngay trên nút `Settings`):**
+   - Tích hợp module thuần Rust (`src/quota.rs`) tự động đọc thông số `% quota` còn lại (`5h` & `Weekly`) và thời gian reset từ local language server hub của Antigravity.
+   - Hiển thị gọn gàng ngay phía trên nút **Settings** ở thanh sidebar trái với thanh tiến trình theo màu trạng thái, đếm ngược tự cập nhật mỗi phút, nút làm mới (`↻`) và nút thu gọn/mở rộng (`▾`).
+2. **Đồng bộ giao diện cho Overview panel & menu Model / View Usage:**
+   - Áp dụng nền kính & viền sáng đồng bộ theme cho khung **Overview** nổi ở góc trên bên phải.
+   - Đồng bộ màu sắc & viền cho menu chọn **Model** và **View Usage** với nền đặc dễ đọc (không bị trong suốt xuyên chữ, giữ nguyên quy tắc Zero Live Blur).
+3. **Bổ sung 2 preset giao diện tối mới:** **`Moonlit Aurora Shore`** *(mặc định)* và **`Matrix Digital Rain`**.
 
 ## So sánh hiệu năng & RAM (Đo thực tế trên Windows)
 
@@ -28,11 +38,13 @@ Ngoài việc viết lại toàn bộ backend/CLI/daemon bằng Rust, `engine/co
 
 ## Preset đi kèm sẵn (`themes/themes.json`)
 
-1. **`WLOP Cosmic`** *(mặc định)* — Hình nền 2K starlight + SVG flourish + Unified L-Glass
-2. **`Midnight Obsidian`** — Pure-CSS gradient tím/xanh siêu nhẹ (0 ảnh)
-3. **`Cyber Neon Pulse`** — Pure-CSS cyberpunk cyan/magenta phát sáng (0 ảnh)
-4. **`Ember Crimson`** — Pure-CSS obsidian ấm + cam/đỏ hổ phách (0 ảnh)
-5. **`Kyoto Matcha Light`** — Chế độ **Light Glass (`isLight: true`)** ban ngày chữ đậm dễ đọc (0 ảnh)
+1. **`Moonlit Aurora Shore`** *(mặc định)* — Hình nền cực quang đêm biển xanh lam – vàng + Unified L-Glass
+2. **`Matrix Digital Rain`** — Hình nền mưa mã Matrix xanh ngọc + Unified L-Glass
+3. **`WLOP Cosmic`** — Hình nền 2K starlight + SVG flourish + Unified L-Glass
+4. **`Midnight Obsidian`** — Pure-CSS gradient tím/xanh siêu nhẹ (0 ảnh)
+5. **`Cyber Neon Pulse`** — Pure-CSS cyberpunk cyan/magenta phát sáng (0 ảnh)
+6. **`Ember Crimson`** — Pure-CSS obsidian ấm + cam/đỏ hổ phách (0 ảnh)
+7. **`Kyoto Matcha Light`** — Chế độ **Light Glass (`isLight: true`)** ban ngày chữ đậm dễ đọc (0 ảnh)
 
 ## Hướng dẫn cài đặt & sử dụng nhanh (Windows)
 
@@ -131,10 +143,10 @@ antigravity-custom-theme-rust/
 ├── references/
 │   └── theme-schema.md         # Schema themes.json & ghi chú DOM
 ├── themes/
-│   ├── themes.json             # 5 preset dark + light glass
+│   ├── themes.json             # 7 preset dark + light glass
 │   └── assets/                 # Hình nền & SVG ornament
 ├── engine/
-│   └── core.js                 # Engine CSS/DOM Zero Live Blur đã tối ưu RAM/FPS
+│   └── core.js                 # Engine CSS/DOM Zero Live Blur đã tối ưu RAM/FPS + Quota Widget
 ├── src/
 │   ├── lib.rs                  # Khai báo module & UTC timestamp zero-dep
 │   ├── main.rs                 # CLI `agy-theme`
@@ -143,6 +155,7 @@ antigravity-custom-theme-rust/
 │   ├── cdp.rs                  # Local HTTP/1.1 + CDP evaluate / verify / cleanup
 │   ├── builder.rs              # Trình biên dịch payload thuần Rust (EXIF, Lanczos3, WebP/JPEG, SVG)
 │   ├── daemon.rs               # CDP daemon tiết kiệm RAM (on-demand read, delta sync, trim working set)
+│   ├── quota.rs                # Local hub discovery & Antigravity quota RPC fetcher thuần Rust
 │   ├── installer.rs            # Cài đặt / gỡ bỏ Windows, macOS, Linux + patch shortcut CDP
 │   ├── config.rs               # Ghi atomic theme_config.json & xoay vòng daemon.log
 │   ├── paths.rs                # Tự nhận diện repo root & DevToolsActivePort đa nền tảng

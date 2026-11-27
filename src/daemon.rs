@@ -2,6 +2,7 @@ use crate::builder::{build_payload, BuildOptions, DEFAULT_MAX_DIM};
 use crate::cdp::{connect_ws, fetch_targets, filter_antigravity_pages, CdpTarget};
 use crate::config::{append_log, read_config, save_config_merge};
 use crate::paths::{read_port_info, resolve_port_file, AppPaths};
+use crate::quota::fetch_quota_snapshot_json;
 use crate::sys::{is_pid_alive, register_shutdown_flag, trim_working_set};
 use crate::ws::{WsClient, WsEvent};
 use crate::Result;
@@ -27,6 +28,7 @@ pub struct DaemonOptions {
 enum SessionCmd {
     Reinject,
     SyncConfig(String),
+    SyncQuota(String),
     Close,
 }
 
@@ -120,6 +122,8 @@ fn spawn_session(
     paths: Arc<AppPaths>,
     sessions: SessionMap,
     missing_logged: Arc<AtomicBool>,
+    last_quota: Arc<Mutex<Option<String>>>,
+    quota_refresh_req: Arc<AtomicBool>,
     echo_stdout: bool,
 ) {
     let (tx, rx) = mpsc::channel::<SessionCmd>();
@@ -141,7 +145,16 @@ fn spawn_session(
     let sessions_cleanup = Arc::clone(&sessions);
     let id_cleanup = target_id.clone();
     let res = builder.spawn(move || {
-        run_session_loop(target, rx, &paths, &sessions, &missing_logged, echo_stdout);
+        run_session_loop(
+            target,
+            rx,
+            &paths,
+            &sessions,
+            &missing_logged,
+            &last_quota,
+            &quota_refresh_req,
+            echo_stdout,
+        );
         sessions.lock().unwrap().remove(&target_id);
         trim_working_set();
     });
@@ -151,12 +164,34 @@ fn spawn_session(
     }
 }
 
+fn push_quota_to_ws(
+    ws: &mut WsClient,
+    next_id: &mut u64,
+    quota_json: &str,
+) -> Result<()> {
+    let expr = format!(
+        "window.__AGY_QUOTA_DATA__ = {quota_json}; if (window.__ANTIGRAVITY_SET_QUOTA__) {{ window.__ANTIGRAVITY_SET_QUOTA__({quota_json}); }}"
+    );
+    let id = *next_id;
+    *next_id += 1;
+    let msg = json!({
+        "id": id,
+        "method": "Runtime.evaluate",
+        "params": { "expression": expr, "awaitPromise": false }
+    })
+    .to_string();
+    ws.send_text(&msg)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_session_loop(
     target: CdpTarget,
     rx: Receiver<SessionCmd>,
     paths: &AppPaths,
     sessions: &SessionMap,
     missing_logged: &AtomicBool,
+    last_quota: &Arc<Mutex<Option<String>>>,
+    quota_refresh_req: &Arc<AtomicBool>,
     echo_stdout: bool,
 ) {
     let mut ws = match connect_ws(&target.web_socket_debugger_url, Duration::from_millis(200)) {
@@ -235,6 +270,12 @@ fn run_session_loop(
         "Runtime.addBinding",
         json!({ "name": "agySaveThemeConfig" }),
     );
+    let _ = send_cdp(
+        &mut ws,
+        &mut next_id,
+        "Runtime.addBinding",
+        json!({ "name": "agyRefreshQuota" }),
+    );
     if let Err(e) = inject_full(
         &mut ws,
         &mut next_id,
@@ -247,6 +288,9 @@ fn run_session_loop(
             echo_stdout,
         );
         return;
+    }
+    if let Some(q_json) = last_quota.lock().unwrap().clone() {
+        let _ = push_quota_to_ws(&mut ws, &mut next_id, &q_json);
     }
 
     append_log(
@@ -269,6 +313,11 @@ fn run_session_loop(
                     {
                         return;
                     }
+                    if let Some(q_json) = last_quota.lock().unwrap().clone() {
+                        if push_quota_to_ws(&mut ws, &mut next_id, &q_json).is_err() {
+                            return;
+                        }
+                    }
                 }
                 Ok(SessionCmd::SyncConfig(cfg_json)) => {
                     // Lightweight cross-window delta sync (avoids re-sending full wallpaper payload!).
@@ -283,6 +332,11 @@ fn run_session_loop(
                     )
                     .is_err()
                     {
+                        return;
+                    }
+                }
+                Ok(SessionCmd::SyncQuota(quota_json)) => {
+                    if push_quota_to_ws(&mut ws, &mut next_id, &quota_json).is_err() {
                         return;
                     }
                 }
@@ -313,6 +367,11 @@ fn run_session_loop(
 
                 let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
                 if method == "Runtime.bindingCalled"
+                    && msg.pointer("/params/name").and_then(Value::as_str)
+                        == Some("agyRefreshQuota")
+                {
+                    quota_refresh_req.store(true, Ordering::SeqCst);
+                } else if method == "Runtime.bindingCalled"
                     && msg.pointer("/params/name").and_then(Value::as_str)
                         == Some("agySaveThemeConfig")
                 {
@@ -403,6 +462,10 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     let paths = Arc::new(opts.paths);
     let sessions: SessionMap = Arc::new(Mutex::new(HashMap::new()));
     let missing_logged = Arc::new(AtomicBool::new(false));
+    let last_quota: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let quota_refresh_req = Arc::new(AtomicBool::new(false));
+    let quota_in_flight = Arc::new(AtomicBool::new(false));
+    let mut last_quota_fetch: Option<Instant> = None;
 
     append_log(
         &paths.log_file,
@@ -522,6 +585,8 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                                     Arc::clone(&paths),
                                     Arc::clone(&sessions),
                                     Arc::clone(&missing_logged),
+                                    Arc::clone(&last_quota),
+                                    Arc::clone(&quota_refresh_req),
                                     opts.echo_stdout,
                                 );
                             }
@@ -534,6 +599,37 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                         last_port = None;
                         trim_working_set();
                     }
+                }
+            }
+        }
+
+        // Refresh quota every 180s while attached (or immediately on UI refresh click) in a tiny off-thread worker.
+        if has_sessions {
+            let forced = quota_refresh_req.swap(false, Ordering::SeqCst);
+            let due = last_quota_fetch
+                .map(|t| t.elapsed() >= Duration::from_secs(180))
+                .unwrap_or(true);
+            if (forced || due) && !quota_in_flight.swap(true, Ordering::SeqCst) {
+                last_quota_fetch = Some(Instant::now());
+                let q_cache = Arc::clone(&last_quota);
+                let q_sessions = Arc::clone(&sessions);
+                let q_flag = Arc::clone(&quota_in_flight);
+                let spawned = thread::Builder::new()
+                    .name("quota-fetch".into())
+                    .stack_size(256 * 1024)
+                    .spawn(move || {
+                        let json = fetch_quota_snapshot_json();
+                        *q_cache.lock().unwrap() = Some(json.clone());
+                        let map = q_sessions.lock().unwrap();
+                        for tx in map.values() {
+                            let _ = tx.send(SessionCmd::SyncQuota(json.clone()));
+                        }
+                        drop(map);
+                        trim_working_set();
+                        q_flag.store(false, Ordering::SeqCst);
+                    });
+                if spawned.is_err() {
+                    quota_in_flight.store(false, Ordering::SeqCst);
                 }
             }
         }

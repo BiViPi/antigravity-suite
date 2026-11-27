@@ -4,6 +4,7 @@ pub mod config;
 pub mod daemon;
 pub mod installer;
 pub mod paths;
+pub mod quota;
 pub mod sys;
 pub mod ws;
 

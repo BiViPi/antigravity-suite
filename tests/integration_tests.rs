@@ -126,11 +126,16 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
     })
     .expect("build_payload should succeed");
 
-    assert_eq!(report.theme_names.first().map(String::as_str), Some("WLOP Cosmic"));
-    assert!(report.theme_names.len() >= 5);
+    assert_eq!(
+        report.theme_names.first().map(String::as_str),
+        Some("Moonlit Aurora Shore")
+    );
+    assert!(report.theme_names.len() >= 7);
+    assert!(report.theme_names.iter().any(|n| n == "WLOP Cosmic"));
 
     let compiled = fs::read_to_string(&out_path).expect("compiled payload readable");
     assert!(!compiled.contains("/*__THEMES_PLACEHOLDER__*/{}"));
+    assert!(compiled.contains("data:image/jpeg;base64,"));
     assert!(compiled.contains("data:image/webp;base64,"));
     assert!(compiled.contains("data:image/svg+xml,"));
     assert!(compiled.contains("Kyoto Matcha Light"));
@@ -142,8 +147,10 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
 fn test_list_themes_reports_all_presets() {
     let themes = list_themes(&repo_root().join("themes").join("themes.json"))
         .expect("list_themes should succeed");
-    assert_eq!(themes[0].name, "WLOP Cosmic");
+    assert_eq!(themes[0].name, "Moonlit Aurora Shore");
     assert!(themes[0].has_wallpaper);
+    assert!(themes.iter().any(|t| t.name == "Matrix Digital Rain" && t.has_wallpaper));
+    assert!(themes.iter().any(|t| t.name == "WLOP Cosmic" && t.has_wallpaper));
     assert!(themes.iter().any(|t| t.name == "Kyoto Matcha Light" && t.is_light));
 }
 
@@ -367,4 +374,105 @@ fn test_raster_downscale_and_alpha_avatar_encoding() {
     assert!(av_dec.color().has_alpha());
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_quota_parse_hub_discovery_json() {
+    use agy_theme::quota::parse_hub_discovery_json;
+
+    let valid = r#"{
+        "pid": 12345,
+        "httpsPort": 51001,
+        "httpPort": 51002,
+        "lsVersion": "2.35.2",
+        "csrfToken": "abc-123"
+    }"#;
+    let info = parse_hub_discovery_json(valid, None).expect("valid hub json");
+    assert_eq!(info.pid, Some(12345));
+    assert_eq!(info.https_port, Some(51001));
+    assert_eq!(info.http_port, Some(51002));
+    assert_eq!(info.csrf_token, "abc-123");
+
+    // Expected PID mismatch should reject
+    assert!(parse_hub_discovery_json(valid, Some(99999)).is_none());
+    // Missing csrfToken should reject
+    assert!(parse_hub_discovery_json(r#"{"pid": 123, "httpPort": 51002}"#, None).is_none());
+}
+
+#[test]
+fn test_quota_parse_summary_groups() {
+    use agy_theme::quota::parse_quota_response;
+
+    let status = json!({
+        "userStatus": {
+            "userTier": { "name": "Google AI Pro" }
+        }
+    });
+    let summary = json!({
+        "response": {
+            "groups": [
+                {
+                    "id": "gemini-models",
+                    "displayName": "Gemini Models",
+                    "buckets": [
+                        { "bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.76, "resetTime": "2026-12-03T15:00:00Z" },
+                        { "bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.95, "resetTime": "2026-11-27T10:30:00Z" },
+                        { "bucketId": "amount-only", "remainingAmount": 100 }
+                    ]
+                }
+            ]
+        }
+    });
+
+    let snap = parse_quota_response(Some(&status), Some(&summary));
+    assert!(snap.ok);
+    assert_eq!(snap.tier, "Google AI Pro");
+    assert_eq!(snap.groups.len(), 1);
+    assert_eq!(snap.groups[0].title, "Gemini Models");
+    // 5h should sort before weekly, and amount-only bucket should be skipped
+    assert_eq!(snap.groups[0].quotas.len(), 2);
+    assert_eq!(snap.groups[0].quotas[0].window, "5h");
+    assert_eq!(snap.groups[0].quotas[0].remaining, 95);
+    assert_eq!(snap.groups[0].quotas[1].window, "weekly");
+    assert_eq!(snap.groups[0].quotas[1].remaining, 76);
+}
+
+#[test]
+fn test_quota_parse_fallback_client_model_configs() {
+    use agy_theme::quota::parse_quota_response;
+
+    let status = json!({
+        "userStatus": {
+            "planStatus": { "planInfo": { "planName": "Free" } },
+            "cascadeModelConfigData": {
+                "clientModelConfigs": [
+                    {
+                        "label": "Gemini 4 Neon",
+                        "modelId": "gemini-4-neon",
+                        "quotaInfo": { "remainingFraction": 0.80, "resetTime": "Ready" }
+                    },
+                    {
+                        "label": "Claude Sonnet 5.5",
+                        "modelId": "claude-sonnet-5-5",
+                        "quotaInfo": { "remainingFraction": 1.0, "resetTime": "Ready" }
+                    },
+                    {
+                        "label": "Disabled Model",
+                        "modelId": "gemini-old",
+                        "disabled": true,
+                        "quotaInfo": { "remainingFraction": 0.1 }
+                    }
+                ]
+            }
+        }
+    });
+
+    let snap = parse_quota_response(Some(&status), None);
+    assert!(snap.ok);
+    assert_eq!(snap.tier, "Free");
+    assert_eq!(snap.groups.len(), 2);
+    assert_eq!(snap.groups[0].title, "Gemini Models");
+    assert_eq!(snap.groups[0].quotas[0].remaining, 80);
+    assert_eq!(snap.groups[1].title, "Claude and GPT models");
+    assert_eq!(snap.groups[1].quotas[0].remaining, 100);
 }
