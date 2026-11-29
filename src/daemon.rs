@@ -1,9 +1,12 @@
 use crate::builder::{build_payload, BuildOptions, DEFAULT_MAX_DIM};
 use crate::cdp::{connect_ws, fetch_targets, filter_antigravity_pages, CdpTarget};
 use crate::config::{append_log, read_config, save_config_merge};
-use crate::paths::{read_port_info, resolve_port_file, AppPaths};
+use crate::paths::{read_port_info, resolve_antigravity_data_dir, resolve_port_file, AppPaths};
 use crate::quota::fetch_quota_snapshot_json;
 use crate::sys::{is_pid_alive, register_shutdown_flag, trim_working_set};
+use crate::telemetry::{
+    build_session_telemetry, is_valid_conversation_id, session_watch_paths, DashboardCache,
+};
 use crate::ws::{WsClient, WsEvent};
 use crate::Result;
 use serde_json::{json, Value};
@@ -29,6 +32,8 @@ enum SessionCmd {
     Reinject,
     SyncConfig(String),
     SyncQuota(String),
+    SyncSessionStats(String),
+    SyncDashboard(String),
     Close,
 }
 
@@ -117,6 +122,20 @@ fn build_injected_source(paths: &AppPaths, missing_logged: &AtomicBool, echo_std
     Some(out)
 }
 
+fn extract_conversation_id_from_url(url: &str) -> Option<String> {
+    let idx = url.find("/c/")?;
+    let rest = &url[idx + 3..];
+    let id: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if is_valid_conversation_id(&id) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
 fn spawn_session(
     target: CdpTarget,
     paths: Arc<AppPaths>,
@@ -124,10 +143,21 @@ fn spawn_session(
     missing_logged: Arc<AtomicBool>,
     last_quota: Arc<Mutex<Option<String>>>,
     quota_refresh_req: Arc<AtomicBool>,
+    active_conv_id: Arc<Mutex<Option<String>>>,
+    stats_refresh_req: Arc<AtomicBool>,
+    dash_req: Arc<Mutex<Option<(u32, i32, bool)>>>,
     echo_stdout: bool,
 ) {
     let (tx, rx) = mpsc::channel::<SessionCmd>();
     let target_id = target.id.clone();
+
+    if let Some(cid) = extract_conversation_id_from_url(&target.url) {
+        let mut guard = active_conv_id.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(cid);
+            stats_refresh_req.store(true, Ordering::SeqCst);
+        }
+    }
 
     {
         let mut map = sessions.lock().unwrap();
@@ -153,6 +183,9 @@ fn spawn_session(
             &missing_logged,
             &last_quota,
             &quota_refresh_req,
+            &active_conv_id,
+            &stats_refresh_req,
+            &dash_req,
             echo_stdout,
         );
         sessions.lock().unwrap().remove(&target_id);
@@ -183,6 +216,44 @@ fn push_quota_to_ws(
     ws.send_text(&msg)
 }
 
+fn push_session_stats_to_ws(
+    ws: &mut WsClient,
+    next_id: &mut u64,
+    stats_json: &str,
+) -> Result<()> {
+    let expr = format!(
+        "window.__AGY_SESSION_STATS__ = {stats_json}; if (window.__ANTIGRAVITY_SET_SESSION_STATS__) {{ window.__ANTIGRAVITY_SET_SESSION_STATS__({stats_json}); }}"
+    );
+    let id = *next_id;
+    *next_id += 1;
+    let msg = json!({
+        "id": id,
+        "method": "Runtime.evaluate",
+        "params": { "expression": expr, "awaitPromise": false }
+    })
+    .to_string();
+    ws.send_text(&msg)
+}
+
+fn push_dashboard_to_ws(
+    ws: &mut WsClient,
+    next_id: &mut u64,
+    dash_json: &str,
+) -> Result<()> {
+    let expr = format!(
+        "window.__AGY_DASHBOARD_DATA__ = {dash_json}; if (window.__ANTIGRAVITY_SET_DASHBOARD__) {{ window.__ANTIGRAVITY_SET_DASHBOARD__({dash_json}); }}"
+    );
+    let id = *next_id;
+    *next_id += 1;
+    let msg = json!({
+        "id": id,
+        "method": "Runtime.evaluate",
+        "params": { "expression": expr, "awaitPromise": false }
+    })
+    .to_string();
+    ws.send_text(&msg)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_loop(
     target: CdpTarget,
@@ -192,6 +263,9 @@ fn run_session_loop(
     missing_logged: &AtomicBool,
     last_quota: &Arc<Mutex<Option<String>>>,
     quota_refresh_req: &Arc<AtomicBool>,
+    active_conv_id: &Arc<Mutex<Option<String>>>,
+    stats_refresh_req: &Arc<AtomicBool>,
+    dash_req: &Arc<Mutex<Option<(u32, i32, bool)>>>,
     echo_stdout: bool,
 ) {
     let mut ws = match connect_ws(&target.web_socket_debugger_url, Duration::from_millis(200)) {
@@ -276,6 +350,18 @@ fn run_session_loop(
         "Runtime.addBinding",
         json!({ "name": "agyRefreshQuota" }),
     );
+    let _ = send_cdp(
+        &mut ws,
+        &mut next_id,
+        "Runtime.addBinding",
+        json!({ "name": "agyRequestSessionStats" }),
+    );
+    let _ = send_cdp(
+        &mut ws,
+        &mut next_id,
+        "Runtime.addBinding",
+        json!({ "name": "agyRequestDashboard" }),
+    );
     if let Err(e) = inject_full(
         &mut ws,
         &mut next_id,
@@ -340,6 +426,16 @@ fn run_session_loop(
                         return;
                     }
                 }
+                Ok(SessionCmd::SyncSessionStats(stats_json)) => {
+                    if push_session_stats_to_ws(&mut ws, &mut next_id, &stats_json).is_err() {
+                        return;
+                    }
+                }
+                Ok(SessionCmd::SyncDashboard(dash_json)) => {
+                    if push_dashboard_to_ws(&mut ws, &mut next_id, &dash_json).is_err() {
+                        return;
+                    }
+                }
                 Ok(SessionCmd::Close) | Err(TryRecvError::Disconnected) => {
                     ws.close();
                     return;
@@ -371,6 +467,43 @@ fn run_session_loop(
                         == Some("agyRefreshQuota")
                 {
                     quota_refresh_req.store(true, Ordering::SeqCst);
+                } else if method == "Runtime.bindingCalled"
+                    && msg.pointer("/params/name").and_then(Value::as_str)
+                        == Some("agyRequestSessionStats")
+                {
+                    let raw_payload = msg
+                        .pointer("/params/payload")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    if let Ok(val) = serde_json::from_str::<Value>(raw_payload) {
+                        if let Some(cid) = val.get("conversationId").and_then(Value::as_str) {
+                            if is_valid_conversation_id(cid) {
+                                *active_conv_id.lock().unwrap() = Some(cid.to_string());
+                                stats_refresh_req.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                } else if method == "Runtime.bindingCalled"
+                    && msg.pointer("/params/name").and_then(Value::as_str)
+                        == Some("agyRequestDashboard")
+                {
+                    let raw_payload = msg
+                        .pointer("/params/payload")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    let val = serde_json::from_str::<Value>(raw_payload).unwrap_or(Value::Null);
+                    let range_days = val
+                        .get("rangeDays")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(30)
+                        .min(3650) as u32;
+                    let tz_offset = val
+                        .get("tzOffsetMinutes")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        .clamp(-840, 840) as i32;
+                    let force = val.get("force").and_then(Value::as_bool).unwrap_or(false);
+                    *dash_req.lock().unwrap() = Some((range_days, tz_offset, force));
                 } else if method == "Runtime.bindingCalled"
                     && msg.pointer("/params/name").and_then(Value::as_str)
                         == Some("agySaveThemeConfig")
@@ -467,6 +600,18 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     let quota_in_flight = Arc::new(AtomicBool::new(false));
     let mut last_quota_fetch: Option<Instant> = None;
 
+    let agy_data_dir = Arc::new(resolve_antigravity_data_dir());
+    let active_conv_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let stats_refresh_req = Arc::new(AtomicBool::new(false));
+    let stats_in_flight = Arc::new(AtomicBool::new(false));
+    let mut last_conv_checked: Option<String> = None;
+    let mut last_conv_stamps: [Option<(SystemTime, u64)>; 3] = [None, None, None];
+    let mut last_stats_scan = Instant::now() - Duration::from_secs(5);
+
+    let dash_req: Arc<Mutex<Option<(u32, i32, bool)>>> = Arc::new(Mutex::new(None));
+    let dash_in_flight = Arc::new(AtomicBool::new(false));
+    let dash_cache = Arc::new(Mutex::new(DashboardCache::default()));
+
     append_log(
         &paths.log_file,
         &format!(
@@ -483,19 +628,25 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     let mut last_payload_stamp = file_stamp(&paths.payload_js);
     let mut last_themes_stamp = file_stamp(&paths.themes_json);
     let mut last_engine_stamp = file_stamp(&paths.engine_js);
+    let mut last_powertools_stamp = file_stamp(&paths.powertools_js);
     let mut last_scan = Instant::now() - Duration::from_secs(10);
 
     // Trim initial startup pages immediately so idle RAM starts minimal.
     trim_working_set();
 
     while !SHUTDOWN.load(Ordering::Relaxed) {
-        // Optional live auto-rebuild when themes/themes.json or engine/core.js changes.
+        // Optional live auto-rebuild when themes/themes.json, engine/core.js, or engine/powertools.js changes.
         if opts.watch_themes {
             let cur_themes = file_stamp(&paths.themes_json);
             let cur_engine = file_stamp(&paths.engine_js);
-            if cur_themes != last_themes_stamp || cur_engine != last_engine_stamp {
+            let cur_pt = file_stamp(&paths.powertools_js);
+            if cur_themes != last_themes_stamp
+                || cur_engine != last_engine_stamp
+                || cur_pt != last_powertools_stamp
+            {
                 last_themes_stamp = cur_themes;
                 last_engine_stamp = cur_engine;
+                last_powertools_stamp = cur_pt;
                 thread::sleep(Duration::from_millis(120));
                 let build_opts = BuildOptions {
                     themes_path: paths.themes_json.clone(),
@@ -587,6 +738,9 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                                     Arc::clone(&missing_logged),
                                     Arc::clone(&last_quota),
                                     Arc::clone(&quota_refresh_req),
+                                    Arc::clone(&active_conv_id),
+                                    Arc::clone(&stats_refresh_req),
+                                    Arc::clone(&dash_req),
                                     opts.echo_stdout,
                                 );
                             }
@@ -630,6 +784,81 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                     });
                 if spawned.is_err() {
                     quota_in_flight.store(false, Ordering::SeqCst);
+                }
+            }
+
+            // Watch active conversation's .db / .db-wal / transcript.jsonl stamps and push live stats only on change.
+            if last_stats_scan.elapsed() >= Duration::from_millis(1800)
+                || stats_refresh_req.load(Ordering::Relaxed)
+            {
+                last_stats_scan = Instant::now();
+                let cid_opt = active_conv_id.lock().unwrap().clone();
+                if let Some(cid) = cid_opt {
+                    let watch_paths = session_watch_paths(&agy_data_dir, &cid);
+                    let cur_stamps = [
+                        file_stamp(&watch_paths[0]),
+                        file_stamp(&watch_paths[1]),
+                        file_stamp(&watch_paths[2]),
+                    ];
+                    let forced_stats = stats_refresh_req.swap(false, Ordering::SeqCst);
+                    let changed = forced_stats
+                        || last_conv_checked.as_deref() != Some(cid.as_str())
+                        || cur_stamps != last_conv_stamps;
+                    if changed && !stats_in_flight.swap(true, Ordering::SeqCst) {
+                        last_conv_checked = Some(cid.clone());
+                        last_conv_stamps = cur_stamps;
+                        let data_dir = Arc::clone(&agy_data_dir);
+                        let s_sessions = Arc::clone(&sessions);
+                        let s_flag = Arc::clone(&stats_in_flight);
+                        let spawned = thread::Builder::new()
+                            .name("session-stats".into())
+                            .stack_size(2 * 1024 * 1024)
+                            .spawn(move || {
+                                let tel = build_session_telemetry(&data_dir, &cid);
+                                if let Ok(json) = serde_json::to_string(&tel) {
+                                    let map = s_sessions.lock().unwrap();
+                                    for tx in map.values() {
+                                        let _ = tx.send(SessionCmd::SyncSessionStats(json.clone()));
+                                    }
+                                }
+                                trim_working_set();
+                                s_flag.store(false, Ordering::SeqCst);
+                            });
+                        if spawned.is_err() {
+                            stats_in_flight.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
+
+            // On-demand Dashboard analytics (triggered only when user opens or refreshes Powertools tab).
+            let pending_dash = { dash_req.lock().unwrap().take() };
+            if let Some((range_days, tz_offset, force)) = pending_dash {
+                if !dash_in_flight.swap(true, Ordering::SeqCst) {
+                    let data_dir = Arc::clone(&agy_data_dir);
+                    let d_cache = Arc::clone(&dash_cache);
+                    let d_sessions = Arc::clone(&sessions);
+                    let d_flag = Arc::clone(&dash_in_flight);
+                    let spawned = thread::Builder::new()
+                        .name("dash-build".into())
+                        .stack_size(2 * 1024 * 1024)
+                        .spawn(move || {
+                            let payload = {
+                                let mut guard = d_cache.lock().unwrap();
+                                guard.build_dashboard(&data_dir, range_days, tz_offset, force)
+                            };
+                            if let Ok(json) = serde_json::to_string(&payload) {
+                                let map = d_sessions.lock().unwrap();
+                                for tx in map.values() {
+                                    let _ = tx.send(SessionCmd::SyncDashboard(json.clone()));
+                                }
+                            }
+                            trim_working_set();
+                            d_flag.store(false, Ordering::SeqCst);
+                        });
+                    if spawned.is_err() {
+                        dash_in_flight.store(false, Ordering::SeqCst);
+                    }
                 }
             }
         }

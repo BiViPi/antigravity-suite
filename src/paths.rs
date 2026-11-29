@@ -7,6 +7,7 @@ pub struct AppPaths {
     pub root: PathBuf,
     pub themes_json: PathBuf,
     pub engine_js: PathBuf,
+    pub powertools_js: PathBuf,
     pub dist_dir: PathBuf,
     pub payload_js: PathBuf,
     pub config_json: PathBuf,
@@ -39,6 +40,7 @@ impl AppPaths {
         Self {
             themes_json: root.join("themes").join("themes.json"),
             engine_js: root.join("engine").join("core.js"),
+            powertools_js: root.join("engine").join("powertools.js"),
             payload_js: dist_dir.join("theme_payload.js"),
             dist_dir,
             config_json,
@@ -194,4 +196,59 @@ pub fn read_port_info() -> Option<PortInfo> {
         token,
         port_file,
     })
+}
+
+pub fn user_home_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
+/// Primary Antigravity Desktop app data directory (`$ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`).
+pub fn resolve_antigravity_data_dir() -> PathBuf {
+    if let Some(custom) = env::var_os("ANTIGRAVITY_APP_DATA_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(custom);
+    }
+    user_home_dir().join(".gemini").join("antigravity")
+}
+
+/// Returns `(source_label, data_dir)` pairs for both Antigravity Desktop and Antigravity CLI.
+pub fn resolve_usage_data_dirs(primary_dir: &Path) -> Vec<(&'static str, PathBuf)> {
+    let mut dirs = Vec::with_capacity(2);
+    dirs.push(("desktop", primary_dir.to_path_buf()));
+
+    let cli_dir = env::var_os("ANTIGRAVITY_CLI_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            primary_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| n.eq_ignore_ascii_case("antigravity"))
+                .and_then(|_| primary_dir.parent())
+                .map(|p| p.join("antigravity-cli"))
+        });
+
+    if let Some(cli) = cli_dir {
+        if cli != primary_dir {
+            dirs.push(("cli", cli));
+        }
+    }
+    dirs
 }

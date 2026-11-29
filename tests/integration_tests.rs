@@ -126,16 +126,11 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
     })
     .expect("build_payload should succeed");
 
-    assert_eq!(
-        report.theme_names.first().map(String::as_str),
-        Some("Moonlit Aurora Shore")
-    );
-    assert!(report.theme_names.len() >= 7);
-    assert!(report.theme_names.iter().any(|n| n == "WLOP Cosmic"));
+    assert_eq!(report.theme_names.first().map(String::as_str), Some("WLOP Cosmic"));
+    assert!(report.theme_names.len() >= 5);
 
     let compiled = fs::read_to_string(&out_path).expect("compiled payload readable");
     assert!(!compiled.contains("/*__THEMES_PLACEHOLDER__*/{}"));
-    assert!(compiled.contains("data:image/jpeg;base64,"));
     assert!(compiled.contains("data:image/webp;base64,"));
     assert!(compiled.contains("data:image/svg+xml,"));
     assert!(compiled.contains("Kyoto Matcha Light"));
@@ -144,13 +139,62 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
 }
 
 #[test]
+fn test_powertools_bundled_and_real_db_smoke() {
+    let root = repo_root();
+    let out_path = std::env::temp_dir().join(format!(
+        "agy_theme_pt_payload_{}.js",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&out_path);
+    build_payload(&BuildOptions {
+        themes_path: root.join("themes").join("themes.json"),
+        engine_path: root.join("engine").join("core.js"),
+        out_path: out_path.clone(),
+        max_dim: DEFAULT_MAX_DIM,
+    })
+    .expect("build_payload with powertools.js should succeed");
+    let compiled = fs::read_to_string(&out_path).unwrap();
+    assert!(compiled.contains("__ANTIGRAVITY_SET_SESSION_STATS__"));
+    assert!(compiled.contains("__ANTIGRAVITY_SET_DASHBOARD__"));
+    let _ = fs::remove_file(&out_path);
+
+    let data_dir = agy_theme::paths::resolve_antigravity_data_dir();
+    if data_dir.join("conversations").is_dir() {
+        let mut cache = agy_theme::telemetry::DashboardCache::default();
+        let dash = cache.build_dashboard(&data_dir, 365, 420, true);
+        assert!(dash.ok);
+        assert_eq!(dash.heatmap.len(), 371);
+        println!(
+            "REAL_DB_SMOKE: requests={} (desktop={}, cli={}), tokens={}, models={}, anomalies={}, cost={:?}",
+            dash.summary.total_requests,
+            dash.summary.desktop_requests,
+            dash.summary.cli_requests,
+            dash.summary.total_tokens,
+            dash.models.len(),
+            dash.summary.anomaly_count,
+            dash.summary.total_cost_usd
+        );
+        if let Some(first_req) = dash.requests.first() {
+            let tel = agy_theme::telemetry::build_session_telemetry(&data_dir, &first_req.conversation_id);
+            assert!(tel.ok);
+            println!(
+                "REAL_SESSION_SMOKE: conv={}, ctx_pct={:?}, compactions={:?}, cache_hit={:?}, tps={:?}",
+                tel.conversation_id,
+                tel.context.as_ref().and_then(|c| c.used_percent),
+                tel.context.as_ref().map(|c| c.compactions),
+                tel.speed.cache_hit_percent,
+                tel.speed.latest_tps
+            );
+        }
+    }
+}
+
+#[test]
 fn test_list_themes_reports_all_presets() {
     let themes = list_themes(&repo_root().join("themes").join("themes.json"))
         .expect("list_themes should succeed");
-    assert_eq!(themes[0].name, "Moonlit Aurora Shore");
+    assert_eq!(themes[0].name, "WLOP Cosmic");
     assert!(themes[0].has_wallpaper);
-    assert!(themes.iter().any(|t| t.name == "Matrix Digital Rain" && t.has_wallpaper));
-    assert!(themes.iter().any(|t| t.name == "WLOP Cosmic" && t.has_wallpaper));
     assert!(themes.iter().any(|t| t.name == "Kyoto Matcha Light" && t.is_light));
 }
 

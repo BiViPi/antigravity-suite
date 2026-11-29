@@ -1057,6 +1057,23 @@
         color: ${mainTheme.primary} !important;
       }
 
+      /* Expose active theme tokens to Powertools modals/popups */
+      :root {
+        --agy-pt-modal-bg: ${modalBg};
+        --agy-pt-header-bg: ${mainTheme.modalHeaderBg || (isLight ? 'rgba(241, 245, 249, 0.94)' : 'rgba(15, 23, 42, 0.72)')};
+        --agy-pt-border: ${mainTheme.borderColor || 'rgba(148, 163, 184, 0.28)'};
+        --agy-pt-glow: ${mainTheme.glow || 'rgba(56, 189, 248, 0.2)'};
+        --agy-pt-primary: ${mainTheme.primary || '#38bdf8'};
+        --agy-pt-ink: ${uiInk};
+        --agy-pt-muted: ${uiMutedInk};
+        --agy-pt-card-bg: ${mainTheme.aiCardBg || (isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(15, 23, 42, 0.48)')};
+        --agy-pt-panel-bg: ${isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(10, 15, 28, 0.56)'};
+        --agy-pt-pill-bg: ${pillBg};
+        --agy-pt-pill-hover-bg: ${pillHoverBg};
+        --agy-pt-pill-border: ${pillBorder};
+        --agy-pt-pill-text: ${pillText};
+      }
+
       /* Overview panel & Model/Usage popovers (Zero Live Blur; opaque readable popovers) */
       [data-agy-themed-surface="overview"] {
         background: ${mainTheme.aiCardBg || modalBg} !important;
@@ -1326,6 +1343,9 @@
       try {
         window.electronNative.setTitleBarOverlay({ color: '#111114', symbolColor: '#f8fafc' });
       } catch (e) {}
+    }
+    if (typeof window.__ANTIGRAVITY_REMOVE_POWERTOOLS__ === 'function') {
+      try { window.__ANTIGRAVITY_REMOVE_POWERTOOLS__(); } catch (e) {}
     }
   }
 
@@ -1910,16 +1930,22 @@
     const sidebars = Array.from(
       document.querySelectorAll('[data-testid="sidebar-split"] > :first-child, aside, [data-sidebar="true"], .bg-sidebar')
     );
-    let customSpan = null;
+    let anchorRow = null;
     for (const sb of sidebars) {
+      const link = sb.querySelector('a[href="/customizations"]');
+      if (link) {
+        anchorRow = link.closest('a, button, div[role="button"], .group\\/headerbtn') || link;
+        break;
+      }
       const spans = Array.from(sb.querySelectorAll('span'));
-      customSpan = spans.find(s => s.textContent?.trim() === 'Customizations');
-      if (customSpan) break;
+      const customSpan = spans.find(s => s.textContent?.trim() === 'Customizations');
+      if (customSpan) {
+        anchorRow = customSpan.closest('a, button, div[role="button"], .group\\/headerbtn') || customSpan.parentElement;
+        break;
+      }
     }
-    if (!customSpan) return;
-
-    const row = customSpan.closest('a, button, div[role="button"], .group\\/headerbtn') || customSpan.parentElement;
-    if (!row || !row.parentNode) return;
+    if (!anchorRow || !anchorRow.parentNode) return;
+    const row = anchorRow;
 
     const btn = document.createElement('button');
     btn.id = 'agy-custom-theme-sidebar-btn';
@@ -2035,15 +2061,20 @@
     const sidebars = Array.from(
       document.querySelectorAll('[data-testid="sidebar-split"] > :first-child, aside, [data-sidebar="true"], .bg-sidebar')
     );
-    let settingsSpan = null;
+    let anchor = null;
     for (const sb of sidebars) {
+      const settingsBtn = sb.querySelector('[data-testid="settings-button"]');
+      if (settingsBtn) {
+        anchor = settingsBtn.closest('a, button, div[role="button"]') || settingsBtn;
+        break;
+      }
       const spans = Array.from(sb.querySelectorAll('span'));
-      settingsSpan = spans.find(s => s.textContent?.trim() === 'Settings');
-      if (settingsSpan) break;
+      const settingsSpan = spans.find(s => s.textContent?.trim() === 'Settings');
+      if (settingsSpan) {
+        anchor = settingsSpan.closest('a, button, div[role="button"]') || settingsSpan.parentElement;
+        break;
+      }
     }
-    if (!settingsSpan) return;
-
-    let anchor = settingsSpan.closest('a, button, div[role="button"]') || settingsSpan.parentElement;
     if (!anchor) return;
     // Walk up if Settings sits inside a horizontal footer row so the widget stacks vertically above it.
     let guard = 0;

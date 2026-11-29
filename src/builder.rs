@@ -254,7 +254,18 @@ pub fn build_payload(opts: &BuildOptions) -> Result<BuildReport> {
     }
 
     let themes_json = serde_json::to_string(&Value::Object(resolved_themes))?;
-    let compiled = engine_src.replacen(PLACEHOLDER, &themes_json, 1);
+    let mut compiled = engine_src.replacen(PLACEHOLDER, &themes_json, 1);
+
+    if let Some(pt_path) = opts.engine_path.parent().map(|d| d.join("powertools.js")) {
+        if pt_path.is_file() {
+            let pt_src = fs::read_to_string(&pt_path)?;
+            if !pt_src.trim().is_empty() {
+                compiled.push_str("\n;\n");
+                compiled.push_str(&pt_src);
+            }
+        }
+    }
+
     let size_bytes = compiled.len();
 
     atomic_write(&opts.out_path, compiled.as_bytes())?;
