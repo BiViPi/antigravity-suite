@@ -129,7 +129,7 @@
       html[data-agy-compact="1"] [data-testid="user-input-step"] { padding-top: 0.65rem !important; }
 
       .agy-pt-bolt-icon {
-        color: #facc15 !important;
+        color: var(--agy-pt-bolt, #facc15) !important;
         fill: rgba(250, 204, 21, 0.24);
         filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.55));
         flex-shrink: 0;
@@ -169,9 +169,9 @@
         border-color: var(--agy-pt-border, rgba(148, 163, 184, 0.45));
         box-shadow: 0 0 10px var(--agy-pt-glow, rgba(56, 189, 248, 0.2));
       }
-      .agy-pt-pill.is-good { border-color: rgba(52, 211, 153, 0.38); color: #34d399; }
-      .agy-pt-pill.is-warn { border-color: rgba(251, 191, 36, 0.42); color: #fbbf24; }
-      .agy-pt-pill.is-bad  { border-color: rgba(248, 113, 113, 0.48); color: #f87171; }
+      .agy-pt-pill.is-good { border-color: color-mix(in srgb, var(--agy-pt-good, #34d399) 42%, transparent); color: var(--agy-pt-good, #34d399); }
+      .agy-pt-pill.is-warn { border-color: color-mix(in srgb, var(--agy-pt-warn, #fbbf24) 46%, transparent); color: var(--agy-pt-warn, #fbbf24); }
+      .agy-pt-pill.is-bad  { border-color: color-mix(in srgb, var(--agy-pt-bad, #f87171) 50%, transparent); color: var(--agy-pt-bad, #f87171); }
       .agy-pt-pill.is-orch { border-color: var(--agy-pt-border, rgba(167, 139, 250, 0.4)); color: var(--agy-pt-primary, #ddd6fe); }
 
       /* Context Breakdown Popover (synced with agy-theme modal & glow) */
@@ -238,9 +238,9 @@
         border-radius: 999px;
         font-size: 11px;
         font-weight: 500;
-        border: 1px solid rgba(148, 163, 184, 0.24);
-        background: rgba(15, 23, 42, 0.3);
-        color: var(--muted-foreground, #cbd5e1);
+        border: 1px solid var(--agy-pt-pill-border, rgba(148, 163, 184, 0.24));
+        background: var(--agy-pt-pill-bg, rgba(15, 23, 42, 0.3));
+        color: var(--agy-pt-pill-text, #cbd5e1);
         vertical-align: middle;
       }
 
@@ -254,16 +254,16 @@
         border-radius: 6px;
         border: 1px solid transparent;
         background: transparent;
-        color: var(--muted-foreground, #94a3b8);
+        color: var(--agy-pt-muted, #94a3b8);
         font-size: 11px;
         font-weight: 500;
         cursor: pointer;
         transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
       }
       .agy-pt-action-btn:hover {
-        background: rgba(148, 163, 184, 0.14);
-        border-color: rgba(148, 163, 184, 0.24);
-        color: var(--foreground, #f8fafc);
+        background: var(--agy-pt-hover-bg, rgba(148, 163, 184, 0.14));
+        border-color: var(--agy-pt-border, rgba(148, 163, 184, 0.24));
+        color: var(--agy-pt-ink, #f8fafc);
       }
       .agy-pt-action-btn:disabled {
         opacity: 0.5;
@@ -339,7 +339,7 @@
         position: fixed;
         inset: 0;
         z-index: 99990;
-        background: rgba(4, 7, 13, 0.72);
+        background: var(--agy-pt-backdrop, rgba(4, 7, 13, 0.72));
         display: flex;
         align-items: center;
         justify-content: center;
@@ -352,7 +352,7 @@
         color: var(--agy-pt-ink, #e2e8f0);
         border: 1px solid var(--agy-pt-border, rgba(148, 163, 184, 0.28));
         border-radius: 16px;
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88), 0 0 32px var(--agy-pt-glow, rgba(56, 189, 248, 0.22));
+        box-shadow: var(--agy-pt-shadow, 0 24px 64px rgba(0, 0, 0, 0.88)), 0 0 32px var(--agy-pt-glow, rgba(56, 189, 248, 0.22));
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -449,7 +449,7 @@
         text-align: left;
         padding: 8px 10px;
         border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-        color: #94a3b8;
+        color: var(--agy-pt-muted, #94a3b8);
         font-weight: 600;
         white-space: nowrap;
       }
@@ -466,7 +466,7 @@
         border-radius: 999px;
         background: rgba(239, 68, 68, 0.18);
         border: 1px solid rgba(248, 113, 113, 0.55);
-        color: #fca5a5;
+        color: var(--agy-pt-bad, #fca5a5);
         font-size: 10.5px;
         font-weight: 600;
         white-space: nowrap;
@@ -478,12 +478,12 @@
         font-size: 10px;
         font-weight: 600;
         text-transform: uppercase;
-        background: rgba(56, 189, 248, 0.15);
-        color: #7dd3fc;
+        background: var(--agy-pt-src-bg, rgba(56, 189, 248, 0.15));
+        color: var(--agy-pt-src-ink, #7dd3fc);
       }
       .agy-pt-badge-src.is-cli {
-        background: rgba(167, 139, 250, 0.18);
-        color: #ddd6fe;
+        background: var(--agy-pt-cli-bg, rgba(167, 139, 250, 0.18));
+        color: var(--agy-pt-cli-ink, #ddd6fe);
       }
       .agy-pt-input, .agy-pt-select {
         padding: 5px 9px;
@@ -898,7 +898,7 @@
 
     const orchHtml = (ctx.orchestratorModels || []).length
       ? `<div class="agy-pt-ctx-section">
-          <div style="font-weight:600;color:#e2e8f0;margin-bottom:4px;">Orchestrator Models</div>
+          <div style="font-weight:600;color:var(--agy-pt-ink, #e2e8f0);margin-bottom:4px;">Orchestrator Models</div>
           ${ctx.orchestratorModels.map((m) => `
             <div style="display:flex;justify-content:space-between;margin-top:3px;">
               <span>${m.isCurrent ? '● ' : ''}${escHtml(m.role ? `[${m.role}] ` : '')}${escHtml(m.fullName)}</span>
@@ -1017,8 +1017,8 @@
       const row = (id, title, desc, checked) => `
         <div class="agy-pt-setting-row">
           <div>
-            <div style="font-weight:600;color:#f8fafc;">${escHtml(title)}</div>
-            <div style="font-size:11.5px;color:#94a3b8;margin-top:2px;">${escHtml(desc)}</div>
+            <div style="font-weight:600;color:var(--agy-pt-ink, #f8fafc);">${escHtml(title)}</div>
+            <div style="font-size:11.5px;color:var(--agy-pt-muted, #94a3b8);margin-top:2px;">${escHtml(desc)}</div>
           </div>
           <input type="checkbox" data-pt-pref="${id}" ${checked ? 'checked' : ''} style="width:18px;height:18px;cursor:pointer;" />
         </div>
@@ -1032,7 +1032,7 @@
         </div>
       `;
     } else if (!data || !data.ok) {
-      bodyHtml = `<div class="agy-pt-panel" style="text-align:center;padding:40px;color:#94a3b8;">Đang đọc lịch sử sử dụng từ Desktop &amp; CLI SQLite...</div>`;
+      bodyHtml = `<div class="agy-pt-panel" style="text-align:center;padding:40px;color:var(--agy-pt-muted, #94a3b8);">Đang đọc lịch sử sử dụng từ Desktop &amp; CLI SQLite...</div>`;
     } else {
       const allReqs = Array.isArray(data.requests) ? data.requests : [];
       const srcReqs = dashState.sourceFilter === 'all'
@@ -1073,7 +1073,7 @@
             </div>
             <div class="agy-pt-kpi">
               <div class="agy-pt-kpi-label">Cache Hit %</div>
-              <div class="agy-pt-kpi-val" style="color:${(s.cacheHitPercent ?? 0) >= 70 ? '#34d399' : '#fbbf24'};">${s.cacheHitPercent != null ? s.cacheHitPercent + '%' : '--'}</div>
+              <div class="agy-pt-kpi-val" style="color:${(s.cacheHitPercent ?? 0) >= 70 ? 'var(--agy-pt-good, #34d399)' : 'var(--agy-pt-warn, #fbbf24)'};">${s.cacheHitPercent != null ? s.cacheHitPercent + '%' : '--'}</div>
               <div class="agy-pt-kpi-sub">Cache Read: ${fmtTokens(s.cacheReadTokens)}</div>
             </div>
             <div class="agy-pt-kpi">
@@ -1084,14 +1084,14 @@
             <div class="agy-pt-kpi">
               <div class="agy-pt-kpi-label">Chi phí ước tính</div>
               <div class="agy-pt-kpi-val">${fmtCost(s.totalCostUsd)}</div>
-              <div class="agy-pt-kpi-sub">Rớt Cache: <span style="color:${(s.anomalyCount || 0) > 0 ? '#f87171' : '#94a3b8'};">${s.anomalyCount ?? 0}</span> · Lỗi: ${s.errorCount ?? 0}</div>
+              <div class="agy-pt-kpi-sub">Rớt Cache: <span style="color:${(s.anomalyCount || 0) > 0 ? 'var(--agy-pt-bad, #f87171)' : 'var(--agy-pt-muted, #94a3b8)'};">${s.anomalyCount ?? 0}</span> · Lỗi: ${s.errorCount ?? 0}</div>
             </div>
           </div>
 
           <div class="agy-pt-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
               <strong>Biểu đồ nhiệt hoạt động 53 tuần (Desktop + CLI)</strong>
-              <span style="font-size:11px;color:#94a3b8;">371 ngày gần nhất</span>
+              <span style="font-size:11px;color:var(--agy-pt-muted, #94a3b8);">371 ngày gần nhất</span>
             </div>
             <div class="agy-pt-heatmap-wrap">
               <div class="agy-pt-heatmap">${hmCells}</div>
@@ -1100,7 +1100,7 @@
 
           <div class="agy-pt-panel">
             <div style="font-weight:600;margin-bottom:10px;">Tỷ lệ phân bổ theo Model</div>
-            ${modelBars || '<div style="color:#64748b;">Chưa có dữ liệu model.</div>'}
+            ${modelBars || '<div style="color:var(--agy-pt-muted, #64748b);">Chưa có dữ liệu model.</div>'}
           </div>
         `;
       } else if (dashState.tab === 'models') {
@@ -1150,15 +1150,15 @@
           const hasErr = Boolean(r.error || (r.retryErrors && r.retryErrors.length));
           const errText = [r.error, ...(r.retryErrors || [])].filter(Boolean).join('\n');
           const copyBtn = hasErr
-            ? `<button type="button" class="agy-pt-btn" data-pt-copy-err="${idx}" style="padding:2px 8px;font-size:11px;border-color:rgba(248,113,113,0.45);color:#fca5a5;">Copy Error</button>`
+            ? `<button type="button" class="agy-pt-btn" data-pt-copy-err="${idx}" style="padding:2px 8px;font-size:11px;border-color:rgba(248,113,113,0.45);color:var(--agy-pt-bad, #fca5a5);">Copy Error</button>`
             : '';
           return `
             <tr style="${anom ? 'background:rgba(239,68,68,0.06);' : ''}">
-              <td style="white-space:nowrap;color:#94a3b8;">${escHtml(fmtDateTime(r.timestampMs))}</td>
+              <td style="white-space:nowrap;color:var(--agy-pt-muted, #94a3b8);">${escHtml(fmtDateTime(r.timestampMs))}</td>
               <td><span class="agy-pt-badge-src ${r.source === 'cli' ? 'is-cli' : ''}">${escHtml(r.source)}</span></td>
               <td>
                 <div style="font-weight:600;">${escHtml(r.shortModel || r.model)}</div>
-                <div style="font-size:10.5px;color:#64748b;">${escHtml(r.conversationId.slice(0, 12))}… ${r.role ? `· ${escHtml(r.role)}` : ''}</div>
+                <div style="font-size:10.5px;color:var(--agy-pt-muted, #64748b);">${escHtml(r.conversationId.slice(0, 12))}… ${r.role ? `· ${escHtml(r.role)}` : ''}</div>
               </td>
               <td>${fmtTokens(r.inputTokens)} / ${fmtTokens(r.cacheReadTokens)}</td>
               <td>${fmtTokens(r.outputTokens)}</td>

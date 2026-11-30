@@ -20,7 +20,7 @@
   const STORAGE_AVATAR_SIZE = 'agy_avatar_size_v3';
   const STORAGE_AVATAR_RADIUS = 'agy_avatar_radius_v3';
 
-  const CHECK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+  const CHECK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
 
   const INPUT_STYLES = {
     'sync': {
@@ -568,15 +568,16 @@
         ? 'linear-gradient(135deg, #f59e0b 0%, rgba(217, 119, 6, 0.35) 50%, #fbbf24 100%)'
         : bubbleTheme.frameBg;
 
+    const isLight = Boolean(mainTheme.isLight);
     const sidebarBg = mainTheme.sidebarBg || 'rgba(14, 10, 8, 0.68)';
     const sidebarHoverBg = mainTheme.sidebarHoverBg || 'rgba(255, 255, 255, 0.08)';
+    const sidebarActiveBg = mainTheme.sidebarActiveBg || (isLight ? sidebarHoverBg : (mainTheme.glow || 'rgba(255, 255, 255, 0.10)'));
     const btnBg = mainTheme.btnBg || 'rgba(48, 30, 22, 0.62)';
     const modalBg = mainTheme.modalBg || 'rgba(14, 12, 12, 0.96)';
     const innerBubbleBorder = bubbleTheme.isScroll
       ? '2px solid #78350f'
       : (bubbleTheme.innerBorder || '1px solid rgba(255, 255, 255, 0.06)');
 
-    const isLight = Boolean(mainTheme.isLight);
     const uiInk = mainTheme.uiTextColor || (isLight ? '#0f172a' : 'rgba(248, 250, 252, 0.96)');
     const uiMutedInk = mainTheme.uiMutedColor || (isLight ? '#334155' : 'rgba(241, 245, 249, 0.92)');
     const uiShadow = isLight ? 'none' : '0 1px 4px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.68)';
@@ -872,15 +873,289 @@
       }
     `;
 
-    const opaquePopoverBg = isLight
-      ? '#f4faf7'
-      : String(modalBg || '#080e1c').replace(
-          /rgba\(\s*(\d+\s*,\s*\d+\s*,\s*\d+)\s*,\s*[\d.]+\s*\)/i,
-          'rgb($1)'
-        );
+    const opaquePopoverBg = mainTheme.popoverBg || String(modalBg || (isLight ? `rgb(${overlayRgb})` : '#080e1c')).replace(
+      /rgba\(\s*(\d+\s*,\s*\d+\s*,\s*\d+)\s*,\s*[\d.]+\s*\)/i,
+      'rgb($1)'
+    );
+    const sidebarFadeColor = String(mainTheme.cardSelectedBg || opaquePopoverBg).replace(
+      /rgba\(\s*(\d+\s*,\s*\d+\s*,\s*\d+)\s*,\s*[\d.]+\s*\)/i,
+      'rgba($1, 0.94)'
+    );
+    const settingsNavBg = String(mainTheme.modalHeaderBg || opaquePopoverBg).replace(
+      /rgba\(\s*(\d+\s*,\s*\d+\s*,\s*\d+)\s*,\s*[\d.]+\s*\)/i,
+      'rgb($1)'
+    );
+
+    const lightThemeGlobalCss = isLight ? `
+      :root, .dark, .agy-shell {
+        --foreground: ${uiInk};
+        --card-foreground: ${uiInk};
+        --popover-foreground: ${uiInk};
+        --sidebar-foreground: ${uiInk};
+        --sidebar-accent: ${sidebarActiveBg};
+        --sidebar-accent-foreground: ${uiInk};
+        --accent: ${sidebarHoverBg};
+        --accent-foreground: ${uiInk};
+        --secondary: rgba(15, 23, 42, 0.08);
+        --secondary-foreground: ${uiInk};
+        --muted: rgba(15, 23, 42, 0.06);
+        --muted-foreground: ${uiMutedInk};
+        --popover: ${opaquePopoverBg};
+        --card: ${mainTheme.aiCardBg || 'rgba(255, 255, 255, 0.84)'};
+        --border: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.14)'};
+        --input: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.16)'};
+      }
+
+      /* Re-declare Tailwind v4 --color-* aliases inside .agy-shell so .bg-card/.bg-secondary/.bg-muted/.border-border resolve to light tokens (do not touch --color-background/--color-sidebar) */
+      .agy-shell {
+        --color-foreground: ${uiInk} !important;
+        --color-card: ${mainTheme.aiCardBg || 'rgba(255, 255, 255, 0.86)'} !important;
+        --color-card-foreground: ${uiInk} !important;
+        --color-popover: ${opaquePopoverBg} !important;
+        --color-popover-foreground: ${uiInk} !important;
+        --color-secondary: rgba(15, 23, 42, 0.08) !important;
+        --color-secondary-foreground: ${uiMutedInk} !important;
+        --color-muted: rgba(15, 23, 42, 0.06) !important;
+        --color-muted-foreground: ${uiMutedInk} !important;
+        --color-accent: ${sidebarHoverBg} !important;
+        --color-accent-foreground: ${uiInk} !important;
+        --color-border: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.14)'} !important;
+        --color-input: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.16)'} !important;
+        --glass: ${opaquePopoverBg} !important;
+        --glass-border: ${mainTheme.borderColor || 'rgba(15, 23, 42, 0.14)'} !important;
+      }
+
+      /* Native Onyx tokens live inline on <html>; re-scope them so selected-row action mask stays light */
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto {
+        --onyx-selected: ${sidebarFadeColor} !important;
+        --shell: ${sidebarFadeColor} !important;
+      }
+
+      /* Settings modal: re-declare base tokens AND Tailwind v4 --color-* aliases (aliases resolve at :root from inline dark palette) */
+      .settings-modal-container {
+        color-scheme: light;
+        --background: ${opaquePopoverBg} !important;
+        --color-background: ${opaquePopoverBg} !important;
+        --sidebar: ${settingsNavBg} !important;
+        --color-sidebar: ${settingsNavBg} !important;
+        --shell: ${opaquePopoverBg} !important;
+        --foreground: ${uiInk} !important;
+        --color-foreground: ${uiInk} !important;
+        --card-foreground: ${uiInk} !important;
+        --color-card-foreground: ${uiInk} !important;
+        --popover-foreground: ${uiInk} !important;
+        --color-popover-foreground: ${uiInk} !important;
+        --sidebar-foreground: ${uiInk} !important;
+        --color-sidebar-foreground: ${uiInk} !important;
+        --secondary-foreground: ${uiMutedInk} !important;
+        --color-secondary-foreground: ${uiMutedInk} !important;
+        --muted-foreground: ${uiMutedInk} !important;
+        --color-muted-foreground: ${uiMutedInk} !important;
+        --placeholder: ${uiMutedInk} !important;
+        --color-placeholder: ${uiMutedInk} !important;
+        --secondary: rgba(15, 23, 42, 0.08) !important;
+        --color-secondary: rgba(15, 23, 42, 0.08) !important;
+        --muted: rgba(15, 23, 42, 0.06) !important;
+        --color-muted: rgba(15, 23, 42, 0.06) !important;
+        --sidebar-secondary: ${sidebarActiveBg} !important;
+        --color-sidebar-secondary: ${sidebarActiveBg} !important;
+        --sidebar-muted: ${sidebarHoverBg} !important;
+        --color-sidebar-muted: ${sidebarHoverBg} !important;
+        --onyx-selected: ${sidebarActiveBg} !important;
+        --card: ${mainTheme.cardBg || 'rgba(255, 255, 255, 0.86)'} !important;
+        --color-card: ${mainTheme.cardBg || 'rgba(255, 255, 255, 0.86)'} !important;
+        --popover: ${opaquePopoverBg} !important;
+        --color-popover: ${opaquePopoverBg} !important;
+        --border: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.14)'} !important;
+        --color-border: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.14)'} !important;
+        --input: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.16)'} !important;
+        --color-input: ${mainTheme.aiCardBorder || 'rgba(15, 23, 42, 0.16)'} !important;
+        --onyx-well: rgba(15, 23, 42, 0.06) !important;
+        --onyx-key: #ffffff !important;
+      }
+      .settings-modal-container [data-slot="toggle-group"] {
+        border-color: rgba(15, 23, 42, 0.10) !important;
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+      }
+      .settings-modal-container [data-slot="toggle-group"] > button[data-pressed] {
+        color: ${uiInk} !important;
+        box-shadow: inset 0 1px 0 #ffffff, 0 0 0 0.5px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.08) !important;
+      }
+
+      /* Left sidebar active conversation & hover contrast (prevent dark box / white text) */
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) :is(
+        a[aria-current="page"],
+        [data-active="true"],
+        [aria-selected="true"],
+        [class*="bg-sidebar-accent"],
+        [class*="bg-accent"],
+        [class*="bg-muted"]
+      ) {
+        background: ${sidebarActiveBg} !important;
+        background-color: ${sidebarActiveBg} !important;
+        color: ${uiInk} !important;
+        border-color: ${mainTheme.borderColor} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) :is(
+        a:hover,
+        a:hover *,
+        button:hover,
+        button:hover *,
+        [role="button"]:hover,
+        [role="button"]:hover *,
+        a[aria-current="page"] *,
+        [data-active="true"] *,
+        [aria-selected="true"] *,
+        [class*="bg-sidebar-accent"] *,
+        [class*="bg-accent"] *
+      ):not(#agy-custom-theme-sidebar-btn svg):not(#agy-quota-sidebar-widget):not(#agy-quota-sidebar-widget *) {
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) :is(a, button, [role="button"]):hover {
+        background: ${sidebarHoverBg} !important;
+      }
+
+      /* Right side panel & Overview contrast */
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip], [data-agy-themed-surface="overview"]) :is(a, button, span, div, p, li, label, svg) {
+        color: ${uiInk};
+      }
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip], [data-agy-themed-surface="overview"]) :is(
+        .text-muted-foreground,
+        .text-secondary-foreground,
+        [class*="text-zinc-"],
+        [class*="text-neutral-"],
+        [class*="text-slate-"],
+        [class*="text-gray-"],
+        [class*="text-white"]
+      ) {
+        color: ${uiMutedInk} !important;
+      }
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip], [data-agy-themed-surface="overview"]) :is(
+        a,
+        button,
+        [role="button"],
+        [role="menuitem"],
+        [role="tab"]
+      ):is(:hover, [aria-selected="true"], [data-state="active"], [data-active="true"], [aria-current="page"]) {
+        background-color: ${sidebarHoverBg} !important;
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip], [data-agy-themed-surface="overview"]) :is(
+        a,
+        button,
+        [role="button"],
+        [role="menuitem"],
+        [role="tab"]
+      ):is(:hover, [aria-selected="true"], [data-state="active"], [data-active="true"], [aria-current="page"]) * {
+        background-color: transparent !important;
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip]) :is(input, textarea) {
+        background: rgba(255, 255, 255, 0.78) !important;
+        color: ${uiInk} !important;
+        border-color: ${mainTheme.borderColor} !important;
+      }
+      .agy-shell :is([data-side-panel-body="true"], [data-side-panel-strip]) :is(input, textarea)::placeholder {
+        color: ${uiMutedInk} !important;
+        opacity: 0.8 !important;
+      }
+
+      /* Composer card text, placeholder & hover contrast */
+      .surface-composer-card,
+      .surface-composer-card :is(textarea, input, [contenteditable="true"], p, span, div, button, [role="button"], svg) {
+        color: ${uiInk} !important;
+      }
+      .surface-composer-card :is(textarea, input)::placeholder,
+      .surface-composer-card [data-placeholder]::before,
+      .surface-composer-card .is-empty::before,
+      .surface-composer-card [class*="placeholder"] {
+        color: ${uiMutedInk} !important;
+        opacity: 0.82 !important;
+      }
+      .surface-composer-card :is(button, [role="button"]):hover {
+        background-color: ${sidebarHoverBg} !important;
+        color: ${uiInk} !important;
+      }
+      .surface-composer-card :is(button, [role="button"]):hover * {
+        background-color: transparent !important;
+        color: ${uiInk} !important;
+      }
+      .surface-composer-card button[type="submit"],
+      .surface-composer-card button[type="submit"] * {
+        color: ${uiInk} !important;
+      }
+
+      /* Native modals, dialogs, popovers & menus contrast */
+      :is(
+        .settings-modal-container,
+        body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content], [data-side]),
+        .agy-shell .surface-opaque.bg-sidebar,
+        .agy-shell .surface-opaque.border-menu-border,
+        [data-agy-themed-surface="popover"],
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+      ) {
+        color: ${uiInk} !important;
+      }
+      :is(
+        .settings-modal-container,
+        body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content], [data-side]),
+        .agy-shell .surface-opaque.bg-sidebar,
+        .agy-shell .surface-opaque.border-menu-border,
+        [data-agy-themed-surface="popover"],
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+      ) :is(.text-foreground, .text-popover-foreground, [class*="text-white"], [class*="text-zinc-"], [class*="text-neutral-"], [class*="text-slate-"]) {
+        color: ${uiInk} !important;
+      }
+      :is(
+        .settings-modal-container,
+        body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content], [data-side]),
+        .agy-shell .surface-opaque.bg-sidebar,
+        .agy-shell .surface-opaque.border-menu-border,
+        [data-agy-themed-surface="popover"],
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+      ) .text-muted-foreground {
+        color: ${uiMutedInk} !important;
+      }
+      :is(
+        .settings-modal-container,
+        body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content], [data-side]),
+        .agy-shell .surface-opaque.bg-sidebar,
+        .agy-shell .surface-opaque.border-menu-border,
+        [data-agy-themed-surface="popover"],
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+      ) :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"], [data-state="checked"]) {
+        background-color: ${sidebarHoverBg} !important;
+        color: ${uiInk} !important;
+      }
+      :is(
+        .settings-modal-container,
+        body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content], [data-side]),
+        .agy-shell .surface-opaque.bg-sidebar,
+        .agy-shell .surface-opaque.border-menu-border,
+        [data-agy-themed-surface="popover"],
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+      ) :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"], [data-state="checked"]) * {
+        background-color: transparent !important;
+        color: ${uiInk} !important;
+      }
+
+      /* Global hover & foreground guard inside .agy-shell */
+      .agy-shell :is(button, a, [role="button"]):not(.agy-user-bubble):not(.agy-user-bubble *):hover {
+        color: ${uiInk} !important;
+      }
+      .agy-shell [data-main-content-body="true"] :is(.text-muted-foreground, [class*="text-zinc-"], [class*="text-neutral-"], [class*="text-slate-"]) {
+        color: ${uiMutedInk} !important;
+      }
+      .agy-shell .text-foreground,
+      .agy-shell .hover\\:text-foreground:hover,
+      .agy-shell .text-accent-foreground {
+        color: ${uiInk} !important;
+      }
+    ` : '';
 
     styleEl.textContent = `
       ${wpCss}
+      ${lightThemeGlobalCss}
 
       /* Translucent themed glass sidebar (unified via ::before when unifiedGlass is active) */
       ${sidebarOuterCss}
@@ -908,6 +1183,92 @@
       .agy-shell .bg-sidebar [class*="group/headerbtn"]:hover,
       .agy-shell .bg-sidebar a:hover {
         background: ${sidebarHoverBg} !important;
+      }
+      /* Unified active & hover conversation row styling + theme-matched fade mask behind action icons (Light & Dark) */
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) :is(
+        [data-agy-sidebar-active="1"],
+        a[aria-current="page"],
+        [data-active="true"],
+        [aria-selected="true"],
+        [data-selected="true"],
+        [class*="bg-sidebar-accent"]
+      ) {
+        background: ${sidebarActiveBg} !important;
+        background-color: ${sidebarActiveBg} !important;
+        box-shadow: inset 0 0 0 1px ${mainTheme.borderColor} !important;
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) [data-agy-sidebar-active="1"] *:not(.text-muted-foreground):not(.text-secondary-foreground):not(#agy-custom-theme-sidebar-btn svg) {
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) [data-agy-sidebar-active="1"] :is(.text-muted-foreground, .text-secondary-foreground) {
+        color: ${uiMutedInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto :is(
+        a,
+        button,
+        [role="button"],
+        [role="listitem"],
+        [class*="group"]
+      ):not(#agy-quota-sidebar-widget):not(#agy-quota-sidebar-widget *):hover {
+        background: ${sidebarHoverBg} !important;
+        background-color: ${sidebarHoverBg} !important;
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto :is(
+        a:hover,
+        button:hover,
+        [role="button"]:hover,
+        [role="listitem"]:hover,
+        [class*="group"]:hover
+      ) :is(span, svg, p, div):not(.text-muted-foreground):not(.text-secondary-foreground) {
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto :is(button, [role="button"]):hover {
+        background: ${sidebarActiveBg} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto {
+        --sidebar: ${sidebarFadeColor};
+        --color-sidebar: ${sidebarFadeColor};
+        --sidebar-accent: ${sidebarFadeColor};
+        --color-sidebar-accent: ${sidebarFadeColor};
+        --accent: ${sidebarFadeColor};
+        --color-accent: ${sidebarFadeColor};
+        --muted: ${sidebarFadeColor};
+        --color-muted: ${sidebarFadeColor};
+        --secondary: ${sidebarFadeColor};
+        --color-secondary: ${sidebarFadeColor};
+        --background: ${sidebarFadeColor};
+        --color-background: ${sidebarFadeColor};
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) .overflow-y-auto :is(
+        [class*="bg-gradient-to-l"],
+        [class*="bg-gradient-to-r"],
+        [class*="bg-linear-to-l"],
+        [class*="bg-linear-to-r"],
+        .pointer-events-none.right-full,
+        [data-agy-row-fade="1"]
+      ) {
+        background: linear-gradient(to left, ${sidebarFadeColor} 72%, transparent 100%) !important;
+        background-image: linear-gradient(to left, ${sidebarFadeColor} 72%, transparent 100%) !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) [data-agy-row-actions="1"] {
+        background: ${sidebarFadeColor} !important;
+        background-color: ${sidebarFadeColor} !important;
+        background-image: none !important;
+        box-shadow: none !important;
+        border-radius: 0 8px 8px 0 !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) :is([data-agy-row-actions="1"], [data-agy-row-fade="1"]) :is(button, svg) {
+        color: ${uiInk} !important;
+      }
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) [data-agy-row-pseudo-fade="1"]::before,
+      .agy-shell :is(.bg-sidebar, aside, [data-sidebar="true"]) [data-agy-row-pseudo-fade="1"]::after {
+        background: linear-gradient(to left, ${sidebarFadeColor} 72%, transparent 100%) !important;
+        background-image: linear-gradient(to left, ${sidebarFadeColor} 72%, transparent 100%) !important;
+        background-color: transparent !important;
       }
       ${sidebarEnhanceCss}
       ${aiCardCss}
@@ -960,6 +1321,28 @@
         color: ${bubbleTheme.textColor} !important;
       }
 
+      /* Always show user message timestamp & action bar with theme-adaptive contrast */
+      .agy-shell [data-testid="user-message-actions"] {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        color: ${uiMutedInk} !important;
+        text-shadow: ${uiShadow} !important;
+      }
+      .agy-shell [data-testid="user-message-actions"] :is(span, button, svg) {
+        color: ${uiMutedInk} !important;
+      }
+      .agy-shell [data-testid="user-message-actions"] button {
+        border-radius: 6px !important;
+        transition: background-color 0.15s ease, color 0.15s ease !important;
+      }
+      .agy-shell [data-testid="user-message-actions"] button:hover,
+      .agy-shell [data-testid="user-message-actions"] button:hover :is(span, svg) {
+        color: ${uiInk} !important;
+      }
+      .agy-shell [data-testid="user-message-actions"] button:hover {
+        background-color: ${sidebarHoverBg} !important;
+      }
+
       /* Double-Border Input Composer */
       .surface-composer {
         background: ${inputOuterBorder} !important;
@@ -974,6 +1357,26 @@
         backdrop-filter: none !important;
         border-radius: 14.5px !important;
         border: ${bubbleTheme.innerBorder || '1px solid rgba(255, 255, 255, 0.07)'} !important;
+      }
+
+      /* Start Voice mode pill button: themed per-theme accent (only idle state .bg-foreground, never override active red recording state) */
+      .surface-composer-card [data-testid="voice-live-pill"].bg-foreground {
+        background: ${mainTheme.primary} !important;
+        background-color: ${mainTheme.primary} !important;
+        color: ${isLight ? '#ffffff' : '#090d16'} !important;
+        border: 1px solid ${mainTheme.borderColor} !important;
+        box-shadow: 0 2px 10px ${mainTheme.glow} !important;
+        transition: filter 0.15s ease, box-shadow 0.15s ease !important;
+      }
+      .surface-composer-card [data-testid="voice-live-pill"].bg-foreground:hover {
+        filter: brightness(1.08) !important;
+        box-shadow: 0 3px 14px ${mainTheme.glow} !important;
+      }
+      .surface-composer-card [data-testid="voice-live-pill"].bg-foreground :is(button, span, svg, path, rect, g),
+      .surface-composer-card [data-testid="voice-live-pill"].bg-foreground :is(button, [role="button"]):hover,
+      .surface-composer-card [data-testid="voice-live-pill"].bg-foreground :is(button, [role="button"]):hover * {
+        color: ${isLight ? '#ffffff' : '#090d16'} !important;
+        background-color: transparent !important;
       }
 
       /* High-contrast pill badges for top composer bar (adaptive light/dark theme) */
@@ -1036,17 +1439,36 @@
       .settings-modal-container {
         background: ${modalBg} !important;
         border: 1px solid ${mainTheme.borderColor} !important;
-        box-shadow: 0 12px 48px rgba(0, 0, 0, 0.75), 0 0 24px ${mainTheme.glow} !important;
+        box-shadow: 0 12px 48px rgba(0, 0, 0, ${isLight ? '0.22' : '0.75'}), 0 0 24px ${mainTheme.glow} !important;
         backdrop-filter: none !important;
+        ${isLight ? `color: ${uiInk} !important;` : ''}
       }
 
+      #agy-custom-theme-modal-backdrop {
+        background: ${isLight ? 'rgba(15, 23, 42, 0.36)' : 'rgba(0, 0, 0, 0.65)'} !important;
+        backdrop-filter: none !important;
+      }
       #agy-custom-theme-modal-dialog {
         background: ${modalBg} !important;
         border-color: ${mainTheme.borderColor} !important;
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.9), 0 0 32px ${mainTheme.glow} !important;
+        color: ${uiInk} !important;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, ${isLight ? '0.24' : '0.9'}), 0 0 32px ${mainTheme.glow} !important;
       }
       #agy-custom-theme-modal-header {
-        background: ${mainTheme.modalHeaderBg || 'rgba(22, 16, 14, 0.85)'} !important;
+        background: ${mainTheme.modalHeaderBg || (isLight ? 'rgba(232, 243, 253, 0.95)' : 'rgba(22, 16, 14, 0.85)')} !important;
+        border-bottom-color: ${isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.08)'} !important;
+      }
+      #agy-custom-theme-modal-title {
+        color: ${isLight ? uiInk : '#f4f4f5'} !important;
+      }
+      #agy-theme-modal-close-btn {
+        background: ${isLight ? 'rgba(15, 23, 42, 0.07)' : 'rgba(255, 255, 255, 0.06)'} !important;
+        border-color: ${isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.1)'} !important;
+        color: ${isLight ? uiInk : '#d4d4d8'} !important;
+      }
+      #agy-theme-modal-close-btn:hover {
+        background: ${sidebarHoverBg} !important;
+        border-color: ${mainTheme.borderColor} !important;
       }
       #agy-custom-theme-badge {
         color: ${mainTheme.primary} !important;
@@ -1072,6 +1494,49 @@
         --agy-pt-pill-hover-bg: ${pillHoverBg};
         --agy-pt-pill-border: ${pillBorder};
         --agy-pt-pill-text: ${pillText};
+        --agy-pt-backdrop: ${isLight ? 'rgba(15, 23, 42, 0.36)' : 'rgba(4, 7, 13, 0.72)'};
+        --agy-pt-shadow: ${isLight ? '0 20px 56px rgba(15, 23, 42, 0.22)' : '0 24px 64px rgba(0, 0, 0, 0.88)'};
+        --agy-pt-good: ${isLight ? '#047857' : '#34d399'};
+        --agy-pt-warn: ${isLight ? '#b45309' : '#fbbf24'};
+        --agy-pt-bad: ${isLight ? '#b91c1c' : '#f87171'};
+        --agy-pt-src-bg: ${isLight ? 'rgba(2, 132, 199, 0.14)' : 'rgba(56, 189, 248, 0.15)'};
+        --agy-pt-src-ink: ${isLight ? '#0369a1' : '#7dd3fc'};
+        --agy-pt-cli-bg: ${isLight ? 'rgba(124, 58, 237, 0.14)' : 'rgba(167, 139, 250, 0.18)'};
+        --agy-pt-cli-ink: ${isLight ? '#6d28d9' : '#ddd6fe'};
+        --agy-pt-hover-bg: ${sidebarHoverBg};
+        --agy-pt-bolt: ${isLight ? '#d97706' : '#facc15'};
+      }
+
+      /* Composer-top cards & popups: ask_question, ask_permission, Insufficient AI Credits, banners (Dark & Light) */
+      .agy-shell :is(
+        [data-testid="agent-input-box"] .bg-card,
+        .bg-card:has([data-testid="ask-question-option"]),
+        [data-testid="battle-winner-survey"] .bg-card
+      ) {
+        background: ${mainTheme.aiCardBg || modalBg} !important;
+        background-color: ${mainTheme.aiCardBg || modalBg} !important;
+        border-color: ${mainTheme.borderColor || mainTheme.aiCardBorder || 'rgba(255, 255, 255, 0.16)'} !important;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, ${isLight ? '0.14' : '0.52'}), 0 0 18px ${mainTheme.glow} !important;
+        backdrop-filter: none !important;
+        color: ${uiInk} !important;
+      }
+      .agy-shell [data-testid="agent-input-box"] .bg-card-border:not(.surface-composer) {
+        background: ${mainTheme.borderColor || mainTheme.aiCardBorder || 'rgba(255, 255, 255, 0.16)'} !important;
+      }
+      .agy-shell :is(
+        [data-testid="agent-input-box"] .bg-card,
+        .bg-card:has([data-testid="ask-question-option"])
+      ) :is(span, p, div, label, strong, h1, h2, h3, h4):not(.text-muted-foreground):not(.text-secondary-foreground):not(.text-primary-foreground):not(.text-error):not(.text-warning):not(.text-success) {
+        color: ${uiInk};
+      }
+      .agy-shell :is(
+        [data-testid="agent-input-box"] .bg-card,
+        .bg-card:has([data-testid="ask-question-option"])
+      ) :is(.text-muted-foreground, .text-secondary-foreground) {
+        color: ${uiMutedInk} !important;
+      }
+      .agy-shell [data-testid="ask-question-option"]:hover {
+        background-color: ${sidebarHoverBg} !important;
       }
 
       /* Overview panel & Model/Usage popovers (Zero Live Blur; opaque readable popovers) */
@@ -1087,24 +1552,50 @@
         background-color: transparent !important;
         backdrop-filter: none !important;
       }
-      body > [data-radix-popper-content-wrapper] [role="menu"],
-      body > [data-radix-popper-content-wrapper] [role="listbox"],
-      body > [data-radix-popper-content-wrapper] [data-radix-menu-content],
-      body > div:not(#root):not(.agy-shell):not(#agy-custom-theme-modal-backdrop) .surface-opaque.border-menu-border,
-      [data-agy-themed-surface="popover"] {
+      [data-agy-themed-surface="popover"],
+      .agy-overlay,
+      body > [data-radix-popper-content-wrapper] :is([role="menu"], [role="listbox"], [data-radix-menu-content]):not([data-agy-themed-surface="popover"] *),
+      body > div:not(#root):not(.agy-shell):not(#agy-custom-theme-modal-backdrop):not(#agy-pt-dashboard-overlay):not(#agy-pt-context-popover):not(#agy-pt-toast) .surface-opaque.border-menu-border:not([data-agy-themed-surface="popover"] *) {
         background: ${opaquePopoverBg} !important;
         background-color: ${opaquePopoverBg} !important;
         border: 1px solid ${mainTheme.borderColor || 'rgba(255, 255, 255, 0.18)'} !important;
-        box-shadow: 0 14px 38px rgba(0, 0, 0, ${isLight ? '0.22' : '0.78'}), 0 0 18px ${mainTheme.glow} !important;
+        box-shadow: 0 14px 38px rgba(0, 0, 0, ${isLight ? '0.20' : '0.78'}), 0 0 18px ${mainTheme.glow} !important;
         backdrop-filter: none !important;
-        ${isLight ? `color: ${uiInk} !important;` : ''}
+        color: ${uiInk} !important;
+      }
+      :is(
+        body > [data-radix-popper-content-wrapper],
+        [data-agy-themed-surface="popover"],
+        .agy-overlay
+      ) :is(.bg-popover, .bg-background, .bg-card, .bg-sidebar, [class*="bg-zinc-"], [class*="bg-neutral-"], [class*="bg-gray-"], [class*="bg-slate-"]):not(.agy-overlay) {
+        background: transparent !important;
+        background-color: transparent !important;
+        backdrop-filter: none !important;
+      }
+      :is(
+        body > [data-radix-popper-content-wrapper],
+        [data-agy-themed-surface="popover"],
+        .agy-overlay
+      ) :is(span, p, div, a, button, svg, strong, h1, h2, h3, h4):not(.text-muted-foreground):not(.text-secondary-foreground) {
+        color: ${uiInk};
+      }
+      :is(
+        body > [data-radix-popper-content-wrapper],
+        [data-agy-themed-surface="popover"],
+        .agy-overlay
+      ) :is(.text-muted-foreground, .text-secondary-foreground, [class*="text-zinc-"], [class*="text-neutral-"], [class*="text-slate-"], [class*="text-gray-"]) {
+        color: ${uiMutedInk} !important;
       }
       [data-agy-themed-surface="overview"] :is([role="menuitem"], [role="option"], button, a):hover,
-      [data-agy-themed-surface="popover"] :is([role="menuitem"], [role="option"], button, a):hover {
+      [data-agy-themed-surface="popover"] :is([role="menuitem"], [role="option"], button, a):hover,
+      .agy-overlay :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"]),
+      body > [data-radix-popper-content-wrapper] :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"]) {
         background: ${sidebarHoverBg} !important;
+        color: ${uiInk} !important;
       }
       [data-agy-themed-surface="overview"] :is(.border-b, .border-t, [role="separator"], hr),
-      [data-agy-themed-surface="popover"] :is(.border-b, .border-t, [role="separator"], hr) {
+      [data-agy-themed-surface="popover"] :is(.border-b, .border-t, [role="separator"], hr),
+      .agy-overlay :is(.border-b, .border-t, [role="separator"], hr) {
         border-color: ${mainTheme.aiCardBorder || mainTheme.borderColor || 'rgba(255, 255, 255, 0.12)'} !important;
       }
 
@@ -1254,6 +1745,7 @@
 
     syncTitleBarOverlay(st);
     scheduleTitleBarSync(st);
+    renderQuotaWidget();
   }
 
   function syncTitleBarOverlay(stOverride) {
@@ -1380,7 +1872,7 @@
         <div id="agy-custom-theme-modal-dialog" style="background: rgba(16, 12, 11, 0.97); border: 1.2px solid rgba(212, 148, 106, 0.35); border-radius: 18px; width: 100%; max-width: 900px; height: 86vh; max-height: 860px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.9), 0 0 32px rgba(224, 142, 85, 0.25); font-family: system-ui, -apple-system, sans-serif;">
           <div id="agy-custom-theme-modal-header" style="display: flex; justify-content: space-between; align-items: center; padding: 18px 26px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); background: rgba(22, 16, 14, 0.85);">
             <div style="display: flex; align-items: center; gap: 10px;">
-              <span style="font-size: 17px; font-weight: 600; color: #f4f4f5; letter-spacing: -0.2px;">Custom Theme Studio</span>
+              <span id="agy-custom-theme-modal-title" style="font-size: 17px; font-weight: 600; color: #f4f4f5; letter-spacing: -0.2px;">Custom Theme Studio</span>
               <span id="agy-custom-theme-badge" style="font-size: 11.5px; padding: 2.5px 9px; border-radius: 9999px; background: rgba(224, 142, 85, 0.2); color: #e08e55; font-weight: 500; border: 1px solid rgba(224, 142, 85, 0.3);">${THEME_KEYS.length} Preset${THEME_KEYS.length > 1 ? 's' : ''}</span>
             </div>
             <button id="agy-theme-modal-close-btn" type="button" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: #d4d4d8; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; font-size: 15px; display: flex; align-items: center; justify-content: center; transition: all 0.15s ease;">✕</button>
@@ -1412,88 +1904,109 @@
   function renderThemePanels(container) {
     const st = getState();
     const mainTheme = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY];
+    const isLight = Boolean(mainTheme.isLight);
+    const mInk = isLight ? (mainTheme.uiTextColor || '#0f172a') : '#f4f4f5';
+    const mTitle = isLight ? (mainTheme.uiTextColor || '#0f172a') : '#ffffff';
+    const mCardTitle = isLight ? (mainTheme.uiTextColor || '#0f172a') : '#e4e4e7';
+    const mMuted = isLight ? (mainTheme.uiMutedColor || '#334155') : '#a1a1aa';
+    const mLabel = isLight ? (mainTheme.uiTextColor || '#1e293b') : '#d4d4d8';
+    const mSubtleBorder = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)';
+    const mDivider = isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.08)';
+    const mBtnBg = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.08)';
+    const mBtnBorder = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.16)';
+    const mCardBg = mainTheme.cardBg || (isLight ? 'rgba(255, 255, 255, 0.86)' : 'rgba(14, 12, 12, 0.78)');
+    const mCardSelBg = mainTheme.cardSelectedBg || (isLight ? 'rgba(224, 242, 254, 0.92)' : 'rgba(42, 34, 30, 0.68)');
+    const mCardSelBorder = isLight ? `1.5px solid ${mainTheme.primary}` : '1.5px solid #f4f4f5';
+    const mCardBorder = isLight ? `1px solid rgba(15, 23, 42, 0.14)` : '1px solid rgba(255, 255, 255, 0.12)';
+    const mResetBg = isLight ? 'rgba(220, 38, 38, 0.10)' : 'rgba(239, 68, 68, 0.14)';
+    const mResetBorder = isLight ? 'rgba(220, 38, 38, 0.32)' : 'rgba(239, 68, 68, 0.35)';
+    const mResetInk = isLight ? '#b91c1c' : '#fca5a5';
+    const mTextareaBg = isLight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(0,0,0,0.35)';
+    const mApplyInk = isLight ? '#ffffff' : '#090d16';
+    const mCheckInk = isLight ? mainTheme.primary : '#ffffff';
+    const mAvSlotBg = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255,255,255,0.06)';
     const effUserAv = st.userAvatar === 'none' ? '' : (st.userAvatar || mainTheme.userAvatar || '');
     const effAgentAv = st.agentAvatar === 'none' ? '' : (st.agentAvatar || mainTheme.agentAvatar || '');
 
     container.innerHTML = `
-      <div id="agy-theme-scroll-container" style="padding: 24px 32px 48px 32px; max-width: 860px; margin: 0 auto; overflow-y: auto; height: 100%; color: #f4f4f5;">
-        <div style="border: 1px solid ${mainTheme.borderColor}; background: ${mainTheme.cardBg || 'rgba(22, 16, 14, 0.72)'}; border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px;">
+      <div id="agy-theme-scroll-container" style="padding: 24px 32px 48px 32px; max-width: 860px; margin: 0 auto; overflow-y: auto; height: 100%; color: ${mInk};">
+        <div style="border: 1px solid ${mainTheme.borderColor}; background: ${mCardBg}; border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div>
-              <div style="font-size: 14.5px; font-weight: 600; color: #f4f4f5; margin-bottom: 2px;">Wallpaper, Pre-Baked Blur & Config</div>
-              <div style="font-size: 12.5px; color: #a1a1aa;">Balance artwork clarity, 120fps pre-baked frosted glass blur, or share config JSON.</div>
+              <div style="font-size: 14.5px; font-weight: 600; color: ${mInk}; margin-bottom: 2px;">Wallpaper, Pre-Baked Blur & Config</div>
+              <div style="font-size: 12.5px; color: ${mMuted};">Balance artwork clarity, 120fps pre-baked frosted glass blur, or share config JSON.</div>
             </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <label style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #d4d4d8; cursor: pointer;">
+              <label style="display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: ${mLabel}; cursor: pointer;">
                 <input id="agy-wp-toggle" type="checkbox" ${st.wpEnabled ? 'checked' : ''} style="accent-color: ${mainTheme.primary}; cursor: pointer;" />
                 Backdrop
               </label>
-              <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #a1a1aa;">
+              <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: ${mMuted};">
                 Dim
-                <input id="agy-dim-slider" type="range" min="15" max="92" value="${st.dimming}" style="width: 96px; cursor: pointer; accent-color: #ffffff; height: 5px;" />
+                <input id="agy-dim-slider" type="range" min="15" max="92" value="${st.dimming}" style="width: 96px; cursor: pointer; accent-color: ${mainTheme.primary}; height: 5px;" />
                 <span id="agy-dim-val" style="min-width: 32px; text-align: right;">${st.dimming}%</span>
               </label>
-              <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #a1a1aa;">
+              <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: ${mMuted};">
                 Blur
                 <input id="agy-blur-slider" type="range" min="0" max="16" value="${st.glassBlur}" style="width: 78px; cursor: pointer; accent-color: ${mainTheme.primary}; height: 5px;" />
                 <span id="agy-blur-val" style="min-width: 30px; text-align: right;">${st.glassBlur}px</span>
               </label>
-              <label style="padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); border: 1px solid ${mainTheme.borderColor}; color: #f4f4f5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+              <label style="padding: 5px 10px; border-radius: 8px; background: ${mBtnBg}; border: 1px solid ${mainTheme.borderColor}; color: ${mInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                 Custom Image
                 <input id="agy-wp-upload" type="file" accept="image/*" style="display: none;" />
               </label>
-              <button id="agy-export-btn" type="button" style="padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); color: #f4f4f5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+              <button id="agy-export-btn" type="button" style="padding: 5px 10px; border-radius: 8px; background: ${mBtnBg}; border: 1px solid ${mBtnBorder}; color: ${mInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                 Export JSON
               </button>
-              <button id="agy-import-toggle" type="button" style="padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); color: #f4f4f5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+              <button id="agy-import-toggle" type="button" style="padding: 5px 10px; border-radius: 8px; background: ${mBtnBg}; border: 1px solid ${mBtnBorder}; color: ${mInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                 Import JSON
               </button>
-              <button id="agy-reset-btn" type="button" style="padding: 5px 10px; border-radius: 8px; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+              <button id="agy-reset-btn" type="button" style="padding: 5px 10px; border-radius: 8px; background: ${mResetBg}; border: 1px solid ${mResetBorder}; color: ${mResetInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                 Reset
               </button>
             </div>
           </div>
-          <div id="agy-import-box" style="display: none; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
-            <textarea id="agy-import-text" rows="3" placeholder='Paste exported theme config JSON here (e.g. {"themeName":"WLOP Cosmic","dimming":45,...})' style="width: 100%; box-sizing: border-box; background: rgba(0,0,0,0.35); color: #f4f4f5; border: 1px solid ${mainTheme.borderColor}; border-radius: 8px; padding: 8px 10px; font-family: monospace; font-size: 12px; resize: vertical;"></textarea>
+          <div id="agy-import-box" style="display: none; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid ${mDivider};">
+            <textarea id="agy-import-text" rows="3" placeholder='Paste exported theme config JSON here (e.g. {"themeName":"WLOP Cosmic","dimming":45,...})' style="width: 100%; box-sizing: border-box; background: ${mTextareaBg}; color: ${mInk}; border: 1px solid ${mainTheme.borderColor}; border-radius: 8px; padding: 8px 10px; font-family: monospace; font-size: 12px; resize: vertical;"></textarea>
             <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;">
-              <span id="agy-import-msg" style="font-size: 12px; color: #fca5a5;"></span>
-              <button id="agy-import-apply" type="button" style="padding: 5px 12px; border-radius: 7px; background: ${mainTheme.primary}; color: #090d16; font-weight: 600; font-size: 12px; border: none; cursor: pointer;">Apply JSON</button>
+              <span id="agy-import-msg" style="font-size: 12px; color: ${mResetInk};"></span>
+              <button id="agy-import-apply" type="button" style="padding: 5px 12px; border-radius: 7px; background: ${mainTheme.primary}; color: ${mApplyInk}; font-weight: 600; font-size: 12px; border: none; cursor: pointer;">Apply JSON</button>
             </div>
           </div>
         </div>
 
-        <div style="border: 1px solid ${mainTheme.borderColor}; background: ${mainTheme.cardBg || 'rgba(22, 16, 14, 0.72)'}; border-radius: 12px; padding: 14px 20px; margin-bottom: 24px; display: flex; flex-direction: column; gap: 10px;">
+        <div style="border: 1px solid ${mainTheme.borderColor}; background: ${mCardBg}; border-radius: 12px; padding: 14px 20px; margin-bottom: 24px; display: flex; flex-direction: column; gap: 10px;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
             <div>
-              <div style="font-size: 14px; font-weight: 600; color: #f4f4f5; margin-bottom: 2px;">Chat Avatars (User & AI Agent)</div>
-              <div style="font-size: 12px; color: #a1a1aa;">Profile badges rendered beside chat messages (auto-compressed WebP).</div>
+              <div style="font-size: 14px; font-weight: 600; color: ${mInk}; margin-bottom: 2px;">Chat Avatars (User & AI Agent)</div>
+              <div style="font-size: 12px; color: ${mMuted};">Profile badges rendered beside chat messages (auto-compressed WebP).</div>
             </div>
             <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <div id="agy-user-av-preview" style="width: 30px; height: 30px; border-radius: ${st.avatarRadius}%; border: 1.5px solid ${mainTheme.primary}; background: rgba(255,255,255,0.06) ${effUserAv ? `url('${effUserAv}') center/cover no-repeat` : ''}; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #a1a1aa;">${effUserAv ? '' : 'U'}</div>
-                <label style="padding: 4px 10px; border-radius: 7px; background: rgba(255, 255, 255, 0.08); border: 1px solid ${mainTheme.borderColor}; color: #f4f4f5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+                <div id="agy-user-av-preview" style="width: 30px; height: 30px; border-radius: ${st.avatarRadius}%; border: 1.5px solid ${mainTheme.primary}; background: ${mAvSlotBg} ${effUserAv ? `url('${effUserAv}') center/cover no-repeat` : ''}; display: flex; align-items: center; justify-content: center; font-size: 11px; color: ${mMuted};">${effUserAv ? '' : 'U'}</div>
+                <label style="padding: 4px 10px; border-radius: 7px; background: ${mBtnBg}; border: 1px solid ${mainTheme.borderColor}; color: ${mInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                   User
                   <input id="agy-user-av-upload" type="file" accept="image/*" style="display: none;" />
                 </label>
-                <button id="agy-user-av-clear" type="button" style="padding: 4px 8px; border-radius: 7px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); color: #a1a1aa; font-size: 11.5px; cursor: pointer;">Off</button>
+                <button id="agy-user-av-clear" type="button" style="padding: 4px 8px; border-radius: 7px; background: transparent; border: 1px solid ${mSubtleBorder}; color: ${mMuted}; font-size: 11.5px; cursor: pointer;">Off</button>
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
-                <div id="agy-agent-av-preview" style="width: 30px; height: 30px; border-radius: ${st.avatarRadius}%; border: 1.5px solid ${mainTheme.secondary || mainTheme.primary}; background: rgba(255,255,255,0.06) ${effAgentAv ? `url('${effAgentAv}') center/cover no-repeat` : ''}; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #a1a1aa;">${effAgentAv ? '' : 'AI'}</div>
-                <label style="padding: 4px 10px; border-radius: 7px; background: rgba(255, 255, 255, 0.08); border: 1px solid ${mainTheme.borderColor}; color: #f4f4f5; font-size: 12px; cursor: pointer; white-space: nowrap;">
+                <div id="agy-agent-av-preview" style="width: 30px; height: 30px; border-radius: ${st.avatarRadius}%; border: 1.5px solid ${mainTheme.secondary || mainTheme.primary}; background: ${mAvSlotBg} ${effAgentAv ? `url('${effAgentAv}') center/cover no-repeat` : ''}; display: flex; align-items: center; justify-content: center; font-size: 11px; color: ${mMuted};">${effAgentAv ? '' : 'AI'}</div>
+                <label style="padding: 4px 10px; border-radius: 7px; background: ${mBtnBg}; border: 1px solid ${mainTheme.borderColor}; color: ${mInk}; font-size: 12px; cursor: pointer; white-space: nowrap;">
                   Agent
                   <input id="agy-agent-av-upload" type="file" accept="image/*" style="display: none;" />
                 </label>
-                <button id="agy-agent-av-clear" type="button" style="padding: 4px 8px; border-radius: 7px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); color: #a1a1aa; font-size: 11.5px; cursor: pointer;">Off</button>
+                <button id="agy-agent-av-clear" type="button" style="padding: 4px 8px; border-radius: 7px; background: transparent; border: 1px solid ${mSubtleBorder}; color: ${mMuted}; font-size: 11.5px; cursor: pointer;">Off</button>
               </div>
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.07);">
-            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #a1a1aa;">
+          <div style="display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid ${mDivider};">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: ${mMuted};">
               Size
               <input id="agy-av-size" type="range" min="22" max="52" value="${st.avatarSize}" style="width: 100px; cursor: pointer; accent-color: ${mainTheme.primary}; height: 5px;" />
               <span id="agy-av-size-val" style="min-width: 34px;">${st.avatarSize}px</span>
             </label>
-            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #a1a1aa;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: ${mMuted};">
               Corner Radius
               <input id="agy-av-rad" type="range" min="0" max="50" value="${st.avatarRadius}" style="width: 100px; cursor: pointer; accent-color: ${mainTheme.primary}; height: 5px;" />
               <span id="agy-av-rad-val" style="min-width: 34px;">${st.avatarRadius}%</span>
@@ -1502,8 +2015,8 @@
         </div>
 
         <div style="margin-bottom: 28px;">
-          <div style="font-size: 15px; font-weight: 600; color: #ffffff; margin-bottom: 4px;">User Chat Bubble</div>
-          <div style="font-size: 12.5px; color: #a1a1aa; margin-bottom: 14px;">Mix and match bubble frame & ornament independently from the active wallpaper.</div>
+          <div style="font-size: 15px; font-weight: 600; color: ${mTitle}; margin-bottom: 4px;">User Chat Bubble</div>
+          <div style="font-size: 12.5px; color: ${mMuted}; margin-bottom: 14px;">Mix and match bubble frame & ornament independently from the active wallpaper.</div>
           <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
             ${THEME_KEYS.map(name => {
               const th = THEMES[name];
@@ -1512,9 +2025,9 @@
               const stickerW = Math.round((th.stickerW || 0) * 0.78);
               const stickerH = th.isOrnament ? Math.round((th.stickerH || 0) * 0.8) : Math.round((th.stickerH || 0) * 0.78);
               return `
-                <div class="agy-bubble-card" data-name="${name}" style="position: relative; border-radius: 12px; border: ${isSelected ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)'}; background: ${isSelected ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)'}; padding: 24px 18px 14px 18px; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; min-height: 112px; transition: border-color 0.15s ease, background-color 0.15s ease;">
+                <div class="agy-bubble-card" data-name="${name}" style="position: relative; border-radius: 12px; border: ${isSelected ? mCardSelBorder : mCardBorder}; background: ${isSelected ? mCardSelBg : mCardBg}; padding: 24px 18px 14px 18px; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; min-height: 112px; transition: border-color 0.15s ease, background-color 0.15s ease;">
                   <div style="display: flex; justify-content: center; align-items: center; width: 100%; margin-top: 6px; margin-bottom: 10px;">
-                    <div style="position: relative; width: 192px; height: 46px; padding: 1.2px; border-radius: ${th.isScroll ? '6px' : '12px'}; background: ${th.frameBg}; box-shadow: 0 4px 14px rgba(0,0,0,0.45), 0 0 10px ${th.glow};">
+                    <div style="position: relative; width: 192px; height: 46px; padding: 1.2px; border-radius: ${th.isScroll ? '6px' : '12px'}; background: ${th.frameBg}; box-shadow: 0 4px 14px rgba(0,0,0,${th.isLight ? '0.16' : '0.45'}), 0 0 10px ${th.glow};">
                       <div style="position: relative; width: 100%; height: 100%; background: ${th.bg}; border: ${th.innerBorder || '1px solid ' + th.borderColor}; border-radius: ${th.isScroll ? '4px' : '11px'}; display: flex; align-items: center; padding: 0 16px;">
                         ${th.sticker ? `<div style="position: absolute; top: ${stickerTop}px; right: 8px; width: ${stickerW}px; height: ${stickerH}px; background-image: url('${th.sticker}'); background-size: contain; background-position: ${th.isOrnament ? 'center' : 'bottom center'}; background-repeat: no-repeat; pointer-events: none;"></div>` : ''}
                         <span style="font-size: 13.5px; font-weight: 500; color: ${th.textColor};">Hello ✨</span>
@@ -1522,8 +2035,8 @@
                     </div>
                   </div>
                   <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-size: 13.5px; font-weight: 500; color: #e4e4e7;">${name}</span>
-                    <div class="agy-card-check-slot">${isSelected ? CHECK_SVG : ''}</div>
+                    <span style="font-size: 13.5px; font-weight: 500; color: ${mCardTitle};">${name}</span>
+                    <div class="agy-card-check-slot" style="color: ${mCheckInk};">${isSelected ? CHECK_SVG : ''}</div>
                   </div>
                 </div>
               `;
@@ -1532,8 +2045,8 @@
         </div>
 
         <div style="margin-bottom: 28px;">
-          <div style="font-size: 15px; font-weight: 600; color: #ffffff; margin-bottom: 4px;">Composer Style</div>
-          <div style="font-size: 12.5px; color: #a1a1aa; margin-bottom: 14px;">Customize the chat input frame without affecting keyboard shortcuts or attachments.</div>
+          <div style="font-size: 15px; font-weight: 600; color: ${mTitle}; margin-bottom: 4px;">Composer Style</div>
+          <div style="font-size: 12.5px; color: ${mMuted}; margin-bottom: 14px;">Customize the chat input frame without affecting keyboard shortcuts or attachments.</div>
           <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
             ${Object.entries(INPUT_STYLES).map(([key, item]) => {
               const isSelected = key === st.inputStyle;
@@ -1544,21 +2057,22 @@
               const previewInnerBg = key === 'glass'
                 ? (activeBubbleTh.inputGlassBg || 'rgba(20, 15, 13, 0.45)')
                 : (activeBubbleTh.inputCardBg || 'rgba(26, 18, 15, 0.92)');
+              const previewInnerInk = activeBubbleTh.isLight ? (activeBubbleTh.uiMutedColor || '#334155') : '#a1a1aa';
               return `
-                <div class="agy-input-card" data-style="${key}" style="border-radius: 12px; border: ${isSelected ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)'}; background: ${isSelected ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)'}; padding: 16px 18px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: border-color 0.15s ease, background-color 0.15s ease;">
+                <div class="agy-input-card" data-style="${key}" style="border-radius: 12px; border: ${isSelected ? mCardSelBorder : mCardBorder}; background: ${isSelected ? mCardSelBg : mCardBg}; padding: 16px 18px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: border-color 0.15s ease, background-color 0.15s ease;">
                   <div class="agy-input-preview-outer" style="position: relative; margin-top: 8px; padding: 1.5px; border-radius: 10px; background: ${key === 'double_gold' ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : activeBubbleTh.frameBg};">
                     <div class="agy-input-preview-sticker" style="position: absolute; ${previewStickerStyle} background-image: url('${activeBubbleTh.sticker || ''}'); background-size: contain; background-repeat: no-repeat; display: ${key !== 'minimal' && activeBubbleTh.sticker ? 'block' : 'none'}; pointer-events: none;"></div>
-                    <div class="agy-input-preview-inner" style="background: ${previewInnerBg}; border-radius: 9px; padding: 8px 12px; font-size: 12px; color: #a1a1aa; display: flex; justify-content: space-between; align-items: center;">
+                    <div class="agy-input-preview-inner" style="background: ${previewInnerBg}; border-radius: 9px; padding: 8px 12px; font-size: 12px; color: ${previewInnerInk}; display: flex; justify-content: space-between; align-items: center;">
                       <span>Ask anything, @ to mention...</span>
                       <span class="agy-input-preview-turbo" style="color: ${activeBubbleTh.primary}; font-size: 11px;">Send →</span>
                     </div>
                   </div>
                   <div style="display: flex; justify-content: space-between; align-items: center;">
                     <div>
-                      <div style="font-size: 13.5px; font-weight: 500; color: #e4e4e7;">${item.label}</div>
-                      <div style="font-size: 11.5px; color: #a1a1aa;">${item.desc}</div>
+                      <div style="font-size: 13.5px; font-weight: 500; color: ${mCardTitle};">${item.label}</div>
+                      <div style="font-size: 11.5px; color: ${mMuted};">${item.desc}</div>
                     </div>
-                    <div class="agy-card-check-slot">${isSelected ? CHECK_SVG : ''}</div>
+                    <div class="agy-card-check-slot" style="color: ${mCheckInk};">${isSelected ? CHECK_SVG : ''}</div>
                   </div>
                 </div>
               `;
@@ -1567,8 +2081,8 @@
         </div>
 
         <div>
-          <div style="font-size: 15px; font-weight: 600; color: #ffffff; margin-bottom: 4px;">Theme Presets (${THEME_KEYS.length})</div>
-          <div style="font-size: 12.5px; color: #a1a1aa; margin-bottom: 14px;">Complete backdrop, palette, unified L-glass, and matching ornaments.</div>
+          <div style="font-size: 15px; font-weight: 600; color: ${mTitle}; margin-bottom: 4px;">Theme Presets (${THEME_KEYS.length})</div>
+          <div style="font-size: 12.5px; color: ${mMuted}; margin-bottom: 14px;">Complete backdrop, palette, unified L-glass, and matching ornaments.</div>
           <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
             ${THEME_KEYS.map(name => {
               const th = THEMES[name];
@@ -1579,15 +2093,18 @@
               const thumbOrnamentStyle = th.isOrnament
                 ? 'right: 10px; bottom: 8px; width: 76px; height: 24px; background-position: center;'
                 : 'right: 12px; bottom: 4px; width: 42px; height: 38px; background-position: bottom center;';
+              const thumbTitleStyle = (!th.wallpaper && th.isLight)
+                ? `color: ${th.uiTextColor || '#0f172a'};`
+                : `color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);`;
               return `
-                <div class="agy-preset-card" data-name="${name}" style="border-radius: 12px; border: ${isSelected ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)'}; background: rgba(14, 12, 12, 0.82); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; transition: border-color 0.15s ease;">
+                <div class="agy-preset-card" data-name="${name}" style="border-radius: 12px; border: ${isSelected ? mCardSelBorder : mCardBorder}; background: ${isSelected ? mCardSelBg : mCardBg}; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; transition: border-color 0.15s ease, background-color 0.15s ease;">
                   <div style="height: 68px; width: 100%; background-image: ${thumbBg}; background-size: cover; background-position: ${th.bgPosition || 'center'}; position: relative; display: flex; align-items: flex-end; padding: 8px 14px;">
                     ${th.sticker ? `<div style="position: absolute; ${thumbOrnamentStyle} background-image: url('${th.sticker}'); background-size: contain; background-repeat: no-repeat; pointer-events: none;"></div>` : ''}
-                    <span style="font-size: 13.5px; font-weight: 600; color: #fff;">${name}</span>
+                    <span style="font-size: 13.5px; font-weight: 600; ${thumbTitleStyle}">${name}</span>
                   </div>
                   <div style="padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-size: 12px; color: #a1a1aa;">${th.concept || ''}</span>
-                    <div class="agy-card-check-slot">${isSelected ? CHECK_SVG : ''}</div>
+                    <span style="font-size: 12px; color: ${mMuted};">${th.concept || ''}</span>
+                    <div class="agy-card-check-slot" style="color: ${mCheckInk};">${isSelected ? CHECK_SVG : ''}</div>
                   </div>
                 </div>
               `;
@@ -1612,6 +2129,7 @@
           inner.style.background = key === 'glass'
             ? (activeTh.inputGlassBg || 'rgba(20, 15, 13, 0.45)')
             : (activeTh.inputCardBg || 'rgba(26, 18, 15, 0.92)');
+          inner.style.color = activeTh.isLight ? (activeTh.uiMutedColor || '#334155') : '#a1a1aa';
         }
         const sticker = card.querySelector('.agy-input-preview-sticker');
         if (sticker) {
@@ -1829,65 +2347,14 @@
         avatarSize: 32,
         avatarRadius: 50
       });
-      const defTh = THEMES[DEFAULT_THEME_KEY] || {};
-      syncAvPreview(userAvPreview, defTh.userAvatar || '', 'U');
-      syncAvPreview(agentAvPreview, defTh.agentAvatar || '', 'AI');
-      if (userAvPreview) userAvPreview.style.borderRadius = '50%';
-      if (agentAvPreview) agentAvPreview.style.borderRadius = '50%';
-      if (slider) slider.value = 69;
-      if (valLabel) valLabel.textContent = '69%';
-      if (blurSlider) blurSlider.value = 3;
-      if (blurLabel) blurLabel.textContent = '3px';
-      if (avSizeSlider) avSizeSlider.value = 32;
-      if (avSizeVal) avSizeVal.textContent = '32px';
-      if (avRadSlider) avRadSlider.value = 50;
-      if (avRadVal) avRadVal.textContent = '50%';
-      if (wpToggle) wpToggle.checked = true;
-
-      container.querySelectorAll('.agy-preset-card').forEach(c => {
-        const isSel = c.dataset.name === DEFAULT_THEME_KEY;
-        c.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-        const slot = c.querySelector('.agy-card-check-slot');
-        if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
-      });
-      container.querySelectorAll('.agy-bubble-card').forEach(b => {
-        const isSel = b.dataset.name === DEFAULT_THEME_KEY;
-        b.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-        b.style.background = isSel ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)';
-        const slot = b.querySelector('.agy-card-check-slot');
-        if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
-      });
-      container.querySelectorAll('.agy-input-card').forEach(c => {
-        const isSel = c.dataset.style === 'sync';
-        c.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-        c.style.background = isSel ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)';
-        const slot = c.querySelector('.agy-card-check-slot');
-        if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
-      });
-      updateInputPreviews(DEFAULT_THEME_KEY);
+      renderThemePanels(container);
     });
 
     container.querySelectorAll('.agy-preset-card').forEach(card => {
       card.addEventListener('click', () => {
         const name = card.dataset.name;
         applyTheme({ themeName: name, bubbleName: name, customWp: '' });
-
-        container.querySelectorAll('.agy-preset-card').forEach(c => {
-          const isSel = c.dataset.name === name;
-          c.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-          const slot = c.querySelector('.agy-card-check-slot');
-          if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
-        });
-
-        container.querySelectorAll('.agy-bubble-card').forEach(b => {
-          const isSel = b.dataset.name === name;
-          b.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-          b.style.background = isSel ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)';
-          const slot = b.querySelector('.agy-card-check-slot');
-          if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
-        });
-
-        updateInputPreviews(name);
+        renderThemePanels(container);
       });
     });
 
@@ -1898,8 +2365,8 @@
 
         container.querySelectorAll('.agy-bubble-card').forEach(b => {
           const isSel = b.dataset.name === name;
-          b.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-          b.style.background = isSel ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)';
+          b.style.border = isSel ? mCardSelBorder : mCardBorder;
+          b.style.background = isSel ? mCardSelBg : mCardBg;
           const slot = b.querySelector('.agy-card-check-slot');
           if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
         });
@@ -1915,8 +2382,8 @@
 
         container.querySelectorAll('.agy-input-card').forEach(c => {
           const isSel = c.dataset.style === styleKey;
-          c.style.border = isSel ? '1.5px solid #f4f4f5' : '1px solid rgba(255, 255, 255, 0.12)';
-          c.style.background = isSel ? 'rgba(42, 34, 30, 0.68)' : 'rgba(14, 12, 12, 0.78)';
+          c.style.border = isSel ? mCardSelBorder : mCardBorder;
+          c.style.background = isSel ? mCardSelBg : mCardBg;
           const slot = c.querySelector('.agy-card-check-slot');
           if (slot) slot.innerHTML = isSel ? CHECK_SVG : '';
         });
@@ -1991,7 +2458,12 @@
     return `${Math.max(1, mins)}m`;
   }
 
-  function quotaHealthColor(pct) {
+  function quotaHealthColor(pct, isLight) {
+    if (isLight) {
+      if (pct >= 51) return '#059669';
+      if (pct >= 21) return '#d97706';
+      return '#e11d48';
+    }
     if (pct >= 51) return '#34d399';
     if (pct >= 21) return '#fbbf24';
     return '#fb7185';
@@ -2000,6 +2472,9 @@
   function renderQuotaWidget() {
     const widget = document.getElementById('agy-quota-sidebar-widget');
     if (!widget) return;
+    const st = getState();
+    const activeTh = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY] || {};
+    const isLight = Boolean(activeTh.isLight);
     const data = window.__AGY_QUOTA_DATA__ || null;
     const tierEl = widget.querySelector('.agy-q-tier');
     const bodyEl = widget.querySelector('.agy-q-body');
@@ -2029,7 +2504,7 @@
     bodyEl.innerHTML = data.groups.map((grp) => {
       const rows = (Array.isArray(grp.quotas) ? grp.quotas : []).map((q) => {
         const pct = Math.max(0, Math.min(100, Number(q.remaining) || 0));
-        const color = quotaHealthColor(pct);
+        const color = quotaHealthColor(pct, isLight);
         const winText = q.window === '5h' ? '5h' : q.window === 'weekly' ? 'Weekly' : escHtml(q.label || 'Quota');
         const resetText = formatQuotaCountdown(q.resetTime);
         const resetTitle = q.resetTime && q.resetTime !== 'Ready' ? ` title="Resets: ${escHtml(q.resetTime)}"` : '';
@@ -2141,6 +2616,79 @@
     renderQuotaWidget();
   }
 
+  function parseCssAlpha(colorStr) {
+    if (!colorStr) return 0;
+    const s = String(colorStr).trim().toLowerCase();
+    if (!s || s === 'transparent' || s === 'none' || s === 'rgba(0, 0, 0, 0)') return 0;
+    const slash = s.match(/\/\s*([\d.]+)(%?)\s*\)/);
+    if (slash) {
+      const v = parseFloat(slash[1]);
+      return Number.isFinite(v) ? (slash[2] === '%' ? v / 100 : v) : 0;
+    }
+    const legacy = s.match(/^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/);
+    if (legacy) {
+      const v = parseFloat(legacy[1]);
+      return Number.isFinite(v) ? v : 0;
+    }
+    return 1;
+  }
+
+  function tagSidebarRowOverlays(rowWrap) {
+    if (!rowWrap || !rowWrap.getBoundingClientRect) return;
+    const rowRect = rowWrap.getBoundingClientRect();
+    if (rowRect.width < 90 || rowRect.height < 16) return;
+    const nodes = rowWrap.querySelectorAll('*');
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      const tag = el.tagName;
+      if (
+        tag === 'BUTTON' ||
+        tag === 'SVG' ||
+        tag === 'PATH' ||
+        tag === 'CIRCLE' ||
+        tag === 'RECT' ||
+        tag === 'LINE' ||
+        tag === 'POLYLINE' ||
+        tag === 'POLYGON' ||
+        tag === 'A' ||
+        el.dataset.agySidebarActive === '1'
+      ) {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 12 || rect.height < 12) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.backgroundImage && cs.backgroundImage.includes('gradient')) {
+        if (el.dataset.agyRowFade !== '1') el.dataset.agyRowFade = '1';
+      } else if (rect.width < rowRect.width * 0.82 && parseCssAlpha(cs.backgroundColor) > 0.05) {
+        if (el.dataset.agyRowActions !== '1') el.dataset.agyRowActions = '1';
+      }
+      const bCs = window.getComputedStyle(el, '::before');
+      const aCs = window.getComputedStyle(el, '::after');
+      const hasPseudoBg =
+        (bCs.content && bCs.content !== 'none' && bCs.content !== '""' && (bCs.backgroundImage.includes('gradient') || parseCssAlpha(bCs.backgroundColor) > 0.05)) ||
+        (aCs.content && aCs.content !== 'none' && aCs.content !== '""' && (aCs.backgroundImage.includes('gradient') || parseCssAlpha(aCs.backgroundColor) > 0.05));
+      if (hasPseudoBg && el.dataset.agyRowPseudoFade !== '1') {
+        el.dataset.agyRowPseudoFade = '1';
+      }
+    }
+  }
+
+  function findSidebarRowWrap(el) {
+    let cur = el;
+    let best = el;
+    while (cur && cur !== document.body && !cur.classList.contains('overflow-y-auto')) {
+      if (cur.parentElement && cur.parentElement.classList.contains('relative') && cur.parentElement.classList.contains('w-full')) {
+        return cur;
+      }
+      const r = cur.getBoundingClientRect();
+      if (r.height > 76) break;
+      best = cur;
+      cur = cur.parentElement;
+    }
+    return best;
+  }
+
   function tagThemedSurfaces() {
     const shellEl = document.querySelector('.agy-shell');
     const rootEl = document.getElementById('root');
@@ -2177,7 +2725,7 @@
       }
     }
 
-    // 2. Tag Model selector & Usage floating popovers rendered as portals directly under document.body
+    // 2. Tag Model selector, Usage, and Conversation Hover Preview popovers rendered as portals under document.body
     const portalRoots = document.body ? document.body.children : [];
     for (let i = 0; i < portalRoots.length; i++) {
       const root = portalRoots[i];
@@ -2185,38 +2733,107 @@
       if (
         root.id === 'root' ||
         root.id === 'agy-custom-theme-modal-backdrop' ||
+        root.id === 'agy-pt-dashboard-overlay' ||
+        root.id === 'agy-pt-context-popover' ||
+        root.id === 'agy-pt-toast' ||
         root.classList.contains('agy-shell') ||
         (shellEl && root.contains(shellEl))
       ) {
         continue;
       }
-      const menus = root.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-menu-content], .surface-opaque');
+      const menus = root.querySelectorAll('.agy-overlay, [role="menu"], [role="listbox"], [data-radix-menu-content], .surface-opaque');
       if (menus.length > 0) {
-        menus.forEach((m) => {
-          if (m.closest('.agy-shell, #agy-custom-theme-modal-backdrop')) return;
-          if (m.dataset && m.dataset.agyThemedSurface !== 'popover') {
+        for (let j = 0; j < menus.length; j++) {
+          const m = menus[j];
+          if (m.dataset.agyThemedSurface === 'popover') continue;
+          if (m.closest('.agy-shell, #agy-custom-theme-modal-backdrop, #agy-pt-dashboard-overlay, #agy-pt-context-popover')) continue;
+          const r = m.getBoundingClientRect();
+          if (r.width > 40 && r.height > 20) {
             m.dataset.agyThemedSurface = 'popover';
           }
-        });
+        }
         continue;
       }
-      const txt = root.textContent || '';
-      if (txt.includes('View Usage') || txt.includes('Weekly limit') || txt.includes('5h limit')) {
+      if (root.dataset.agyThemedSurface === 'popover' || root.querySelector('[data-agy-themed-surface="popover"]')) {
+        continue;
+      }
+      const txt = (root.textContent || '').trim();
+      const isFloatingPortal =
+        root.matches('[data-radix-popper-content-wrapper], [data-floating-ui-portal]') ||
+        Boolean(root.querySelector('[role="tooltip"], [data-radix-hover-card-content], [data-side]')) ||
+        txt.includes('View Usage') ||
+        txt.includes('Weekly limit') ||
+        txt.includes('5h limit') ||
+        txt.includes('Updated ') ||
+        txt.includes('Outside of Project');
+      if (isFloatingPortal || txt.length > 0) {
         let target = root.matches('[data-radix-popper-content-wrapper]') && root.firstElementChild
           ? root.firstElementChild
           : root;
         while (target.childElementCount === 1 && target.firstElementChild && target.firstElementChild.tagName === 'DIV') {
+          const csCur = window.getComputedStyle(target);
+          const hasVisibleBorder =
+            (parseFloat(csCur.borderTopWidth) > 0 && parseCssAlpha(csCur.borderTopColor) > 0.02) ||
+            (parseFloat(csCur.borderLeftWidth) > 0 && parseCssAlpha(csCur.borderLeftColor) > 0.02);
+          if (parseCssAlpha(csCur.backgroundColor) > 0.02 || hasVisibleBorder) {
+            break;
+          }
           const nextRect = target.firstElementChild.getBoundingClientRect();
-          if (nextRect.width > 80 && nextRect.height > 40) {
+          if (nextRect.width > 40 && nextRect.height > 20) {
             target = target.firstElementChild;
           } else {
             break;
           }
         }
         const rect = target.getBoundingClientRect();
-        if (rect.width > 80 && rect.height > 40 && target.dataset && target.dataset.agyThemedSurface !== 'popover') {
+        const cs = window.getComputedStyle(target);
+        if (
+          rect.width > 40 &&
+          rect.height > 20 &&
+          (isFloatingPortal || cs.position === 'fixed' || cs.position === 'absolute') &&
+          target.dataset &&
+          target.dataset.agyThemedSurface !== 'popover'
+        ) {
           target.dataset.agyThemedSurface = 'popover';
         }
+      }
+    }
+
+    // 3. Tag active conversation row & right-side action/fade overlays in sidebar
+    document.querySelectorAll('[data-agy-sidebar-active]').forEach((el) => {
+      delete el.dataset.agySidebarActive;
+    });
+    const sidebarRows = document.querySelectorAll(
+      '.agy-shell .bg-sidebar .overflow-y-auto :is(a, button, [role="button"], [role="listitem"], [class*="rounded"])'
+    );
+    const curPath = String(location.pathname || '');
+    for (let i = 0; i < sidebarRows.length; i++) {
+      const row = sidebarRows[i];
+      if (row.closest('#agy-quota-sidebar-widget, .surface-opaque') || row.classList.contains('agy-button-custom')) continue;
+      const r = row.getBoundingClientRect();
+      if (r.width < 90 || r.height < 20 || r.height > 72) continue;
+
+      let isActive = false;
+      if (curPath.startsWith('/c/') && row.tagName === 'A') {
+        const href = row.getAttribute('href') || '';
+        if (href && (href === curPath || href.startsWith(curPath + '?'))) {
+          isActive = true;
+        }
+      }
+      if (!isActive && row.matches('[aria-current="page"], [aria-selected="true"], [data-active="true"], [data-selected="true"]')) {
+        isActive = true;
+      }
+      const isHovered = row.matches(':hover');
+      if (!isActive && !isHovered) {
+        if (parseCssAlpha(window.getComputedStyle(row).backgroundColor) > 0.08) {
+          isActive = true;
+        }
+      }
+      if (isActive) {
+        row.dataset.agySidebarActive = '1';
+      }
+      if (isActive || isHovered) {
+        tagSidebarRowOverlays(findSidebarRowWrap(row));
       }
     }
   }
@@ -2266,6 +2883,27 @@
       const sync = () => sc.classList.toggle('agy-scrolled', sc.scrollTop > 2);
       sync();
       sc.addEventListener('scroll', sync, { passive: true, signal: window.__AGY_SCROLL_AC__.signal });
+      sc.addEventListener('click', () => requestAnimationFrame(tagThemedSurfaces), {
+        passive: true,
+        signal: window.__AGY_SCROLL_AC__.signal
+      });
+      let hoverRaf = 0;
+      let pendingHoverWrap = null;
+      sc.addEventListener('pointerover', (e) => {
+        const tgt = e.target && e.target.nodeType === 1 ? e.target : null;
+        if (!tgt) return;
+        const wrap = findSidebarRowWrap(tgt);
+        if (!wrap) return;
+        pendingHoverWrap = wrap;
+        if (hoverRaf) return;
+        hoverRaf = requestAnimationFrame(() => {
+          hoverRaf = 0;
+          if (pendingHoverWrap) {
+            tagSidebarRowOverlays(pendingHoverWrap);
+            pendingHoverWrap = null;
+          }
+        });
+      }, { passive: true, signal: window.__AGY_SCROLL_AC__.signal });
     });
   }
 
