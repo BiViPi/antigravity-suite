@@ -886,6 +886,28 @@
       'rgb($1)'
     );
 
+    const chatMarkdown = '.agy-shell [data-testid="agent-response"] [data-markdown-root]';
+    const chatCode = `${chatMarkdown} :is(pre, .shiki)`;
+    const accent = mainTheme.primary || (isLight ? '#0284c7' : '#38bdf8');
+    const secondaryAccent = mainTheme.secondary || accent;
+    const themedMix = (base, tint, amount) => `color-mix(in srgb, ${base}, ${tint} ${amount}%)`;
+    const codeSurface = themedMix(isLight ? '#f8fbff' : '#0d1422', accent, 8);
+    const inlineSurface = themedMix(isLight ? '#f2f7ff' : '#101929', accent, 24);
+    const codeInk = isLight ? '#17263b' : '#ecf5ff';
+    const codeBorder = themedMix(isLight ? '#b0bfd2' : '#405573', accent, 28);
+    const syntax = {
+      function: themedMix(isLight ? '#06476e' : '#ade0ff', accent, isLight ? 20 : 14),
+      module: themedMix(isLight ? '#743707' : '#ffe0a0', secondaryAccent, isLight ? 15 : 12),
+      type: isLight ? '#075657' : '#85e5d9',
+      keyword: isLight ? '#612594' : '#dfbeff',
+      string: isLight ? '#235906' : '#b6e990',
+      number: isLight ? '#941c50' : '#ffafd4',
+      comment: isLight ? '#44566d' : '#a9bcd4',
+    };
+    const nativeConfirm = '[data-agy-themed-surface="conversation-delete"]';
+    const cancelBg = themedMix(opaquePopoverBg, accent, isLight ? 13 : 21);
+    const cancelHoverBg = themedMix(opaquePopoverBg, accent, isLight ? 23 : 31);
+
     const lightThemeGlobalCss = isLight ? `
       :root, .dark, .agy-shell {
         --foreground: ${uiInk};
@@ -1092,7 +1114,7 @@
         .agy-shell .surface-opaque.bg-sidebar,
         .agy-shell .surface-opaque.border-menu-border,
         [data-agy-themed-surface="popover"],
-        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog):not([data-agy-themed-surface="conversation-delete"])
       ) {
         color: ${uiInk} !important;
       }
@@ -1102,7 +1124,7 @@
         .agy-shell .surface-opaque.bg-sidebar,
         .agy-shell .surface-opaque.border-menu-border,
         [data-agy-themed-surface="popover"],
-        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog):not([data-agy-themed-surface="conversation-delete"])
       ) :is(.text-foreground, .text-popover-foreground, [class*="text-white"], [class*="text-zinc-"], [class*="text-neutral-"], [class*="text-slate-"]) {
         color: ${uiInk} !important;
       }
@@ -1112,7 +1134,7 @@
         .agy-shell .surface-opaque.bg-sidebar,
         .agy-shell .surface-opaque.border-menu-border,
         [data-agy-themed-surface="popover"],
-        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog):not([data-agy-themed-surface="conversation-delete"])
       ) .text-muted-foreground {
         color: ${uiMutedInk} !important;
       }
@@ -1122,7 +1144,7 @@
         .agy-shell .surface-opaque.bg-sidebar,
         .agy-shell .surface-opaque.border-menu-border,
         [data-agy-themed-surface="popover"],
-        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog):not([data-agy-themed-surface="conversation-delete"])
       ) :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"], [data-state="checked"]) {
         background-color: ${sidebarHoverBg} !important;
         color: ${uiInk} !important;
@@ -1133,14 +1155,14 @@
         .agy-shell .surface-opaque.bg-sidebar,
         .agy-shell .surface-opaque.border-menu-border,
         [data-agy-themed-surface="popover"],
-        [role="dialog"]:not(#agy-custom-theme-modal-dialog)
+        [role="dialog"]:not(#agy-custom-theme-modal-dialog):not([data-agy-themed-surface="conversation-delete"])
       ) :is([role="menuitem"], [role="option"], button, a):is(:hover, [data-highlighted], [aria-selected="true"], [data-state="checked"]) * {
         background-color: transparent !important;
         color: ${uiInk} !important;
       }
 
       /* Global hover & foreground guard inside .agy-shell */
-      .agy-shell :is(button, a, [role="button"]):not(.agy-user-bubble):not(.agy-user-bubble *):hover {
+      .agy-shell :is(button, a, [role="button"]):not(.agy-user-bubble, .agy-user-bubble *, [data-agy-delete-action]):hover {
         color: ${uiInk} !important;
       }
       .agy-shell [data-main-content-body="true"] :is(.text-muted-foreground, [class*="text-zinc-"], [class*="text-neutral-"], [class*="text-slate-"]) {
@@ -1599,6 +1621,71 @@
         border-color: ${mainTheme.aiCardBorder || mainTheme.borderColor || 'rgba(255, 255, 255, 0.12)'} !important;
       }
 
+      /* The native confirmation may be portalled outside .agy-shell. */
+      ${nativeConfirm} {
+        color-scheme: ${isLight ? 'light' : 'dark'};
+        background: ${opaquePopoverBg} !important;
+        color: ${uiInk} !important;
+        border: 1px solid ${codeBorder} !important;
+        box-shadow: 0 18px 54px ${isLight ? 'rgba(15, 23, 42, 0.24)' : 'rgba(0, 0, 0, 0.68)'} !important;
+      }
+      ${nativeConfirm} :is(h1, h2, h3, [data-slot$="-title"], [data-agy-delete-title], [data-agy-delete-action="cancel"]) {
+        color: ${uiInk} !important;
+      }
+      ${nativeConfirm} :is(p, [data-slot$="-description"], .text-muted-foreground, button[aria-label="Close" i]):not([data-agy-delete-title]) {
+        color: ${uiMutedInk} !important;
+      }
+      ${nativeConfirm} [data-agy-delete-action="cancel"] {
+        background: ${cancelBg} !important;
+      }
+      ${nativeConfirm} [data-agy-delete-action="cancel"]:hover {
+        background: ${cancelHoverBg} !important;
+      }
+      ${nativeConfirm} [data-agy-delete-action="delete"] {
+        background: ${isLight ? '#b42332' : '#ffb4ad'} !important;
+        color: ${isLight ? '#ffffff' : '#410005'} !important;
+      }
+      ${nativeConfirm} [data-agy-delete-action="delete"]:hover {
+        background: ${isLight ? '#901c28' : '#ffd1cc'} !important;
+      }
+      ${nativeConfirm} [data-agy-delete-action] > span {
+        color: inherit !important;
+      }
+      ${nativeConfirm} button:focus-visible {
+        outline: 2px solid ${codeInk} !important;
+        outline-offset: 2px;
+      }
+
+      /* Scope markdown accents to chat; do not repaint editors or the diff panel. */
+      ${chatMarkdown} :is(code, mark):not(.shiki, :is(pre, .shiki) *) {
+        background-color: ${inlineSurface} !important;
+        color: ${codeInk} !important;
+        border-radius: 4px;
+        box-shadow: inset 0 0 0 1px ${codeBorder};
+        padding: 0.08em 0.28em;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+      }
+      ${chatCode} {
+        color-scheme: ${isLight ? 'light' : 'dark'};
+        background: ${codeSurface} !important;
+        color: ${codeInk} !important;
+      }
+      ${chatCode} code {
+        background: transparent !important;
+        color: inherit !important;
+      }
+      ${chatMarkdown} .shiki span[style*="${isLight ? '--shiki-light:' : '--shiki-dark:'}"] {
+        color: var(${isLight ? '--shiki-light' : '--shiki-dark'}) !important;
+      }
+      ${chatCode} :is(.token.function, .token.function-variable, .hljs-title.function_, .hljs-function > .hljs-title, .tok-function) { color: ${syntax.function} !important; }
+      ${chatCode} :is(.token.namespace, .token.module, .hljs-module, .hljs-namespace, .tok-namespace) { color: ${syntax.module} !important; opacity: 1; }
+      ${chatCode} :is(.token.class-name, .token.builtin, .hljs-type, .hljs-title.class_, .hljs-built_in, .tok-typeName) { color: ${syntax.type} !important; }
+      ${chatCode} :is(.token.keyword, .hljs-keyword, .tok-keyword) { color: ${syntax.keyword} !important; }
+      ${chatCode} :is(.token.string, .hljs-string, .tok-string) { color: ${syntax.string} !important; }
+      ${chatCode} :is(.token.number, .token.boolean, .hljs-number, .hljs-literal, .tok-number) { color: ${syntax.number} !important; }
+      ${chatCode} :is(.token.comment, .hljs-comment, .tok-comment) { color: ${syntax.comment} !important; }
+
       /* Integrated Sidebar Quota Widget (above Settings) */
       #agy-quota-sidebar-widget {
         margin: 4px 8px 6px 8px;
@@ -1816,11 +1903,15 @@
     if (metricsEl) metricsEl.remove();
     window.__AGY_LAST_METRICS_CSS__ = '';
     window.__AGY_METRICS_STATE__ = { glassBg: '', beforeClip: '', holeClip: '' };
-    const navBtn = document.getElementById('agy-custom-theme-sidebar-btn');
-    if (navBtn) navBtn.remove();
+    document.getElementById('agy-suite-sidebar-actions')?.remove();
+    document.getElementById('agy-custom-theme-sidebar-btn')?.remove();
     const quotaWidget = document.getElementById('agy-quota-sidebar-widget');
     if (quotaWidget) quotaWidget.remove();
     document.querySelectorAll('[data-agy-themed-surface]').forEach(el => delete el.dataset.agyThemedSurface);
+    document.querySelectorAll('[data-agy-delete-action], [data-agy-delete-title]').forEach(el => {
+      delete el.dataset.agyDeleteAction;
+      delete el.dataset.agyDeleteTitle;
+    });
     const settingsBtn = document.getElementById('agy-custom-theme-settings-btn');
     if (settingsBtn) settingsBtn.remove();
     const modal = document.getElementById('agy-custom-theme-modal-backdrop');
@@ -2398,33 +2489,52 @@
       document.querySelectorAll('[data-testid="sidebar-split"] > :first-child, aside, [data-sidebar="true"], .bg-sidebar')
     );
     let anchorRow = null;
+    let sidebar = null;
     for (const sb of sidebars) {
       const link = sb.querySelector('a[href="/customizations"]');
       if (link) {
         anchorRow = link.closest('a, button, div[role="button"], .group\\/headerbtn') || link;
+        sidebar = sb;
         break;
       }
       const spans = Array.from(sb.querySelectorAll('span'));
       const customSpan = spans.find(s => s.textContent?.trim() === 'Customizations');
       if (customSpan) {
         anchorRow = customSpan.closest('a, button, div[role="button"], .group\\/headerbtn') || customSpan.parentElement;
+        sidebar = sb;
         break;
       }
     }
-    if (!anchorRow || !anchorRow.parentNode) return;
-    const row = anchorRow;
+    if (!anchorRow || !sidebar.contains(anchorRow)) return;
+
+    let actions = document.getElementById('agy-suite-sidebar-actions');
+    if (!actions) {
+      // Keep the injected actions out of the native horizontal shortcuts row.
+      let row = anchorRow;
+      while (row.parentElement && row.parentElement !== sidebar) {
+        const parentStyle = getComputedStyle(row.parentElement);
+        const isHorizontalFlex = ['flex', 'inline-flex'].includes(parentStyle.display) &&
+          parentStyle.flexDirection.startsWith('row');
+        if (!isHorizontalFlex && parentStyle.display !== 'contents') break;
+        row = row.parentElement;
+      }
+      actions = document.createElement('div');
+      actions.id = 'agy-suite-sidebar-actions';
+      actions.style.cssText = 'display:flex; flex-direction:column; flex:0 0 auto; align-self:stretch; min-width:0; grid-column:1 / -1;';
+      row.after(actions);
+    }
 
     const btn = document.createElement('button');
     btn.id = 'agy-custom-theme-sidebar-btn';
     btn.type = 'button';
     btn.className = 'w-full flex items-center gap-2.5 px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer select-none';
-    btn.style.cssText = 'text-align: left;';
+    btn.style.cssText = 'width:100%; min-width:0; text-align:left;';
     btn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
       <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Custom theme</span>
     `;
 
-    row.parentNode.insertBefore(btn, row.nextSibling);
+    actions.prepend(btn);
 
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -2689,7 +2799,35 @@
     return best;
   }
 
+  function tagConversationDeleteDialog() {
+    const isAction = (button, label) => button.textContent.trim().toLowerCase() === label;
+    const titleSelector = 'h1, h2, h3, [role="heading"], [data-slot$="-title"]';
+    const buttonSelector = 'button, [role="button"]';
+    // The confirmation can render through a portal and may not expose a dialog role.
+    for (const button of document.querySelectorAll(buttonSelector)) {
+      if (!isAction(button, 'delete')) continue;
+      if (button.closest('[data-testid="agent-response"], #agy-custom-theme-modal-backdrop, #agy-pt-dashboard-overlay')) continue;
+      const dialog = button.closest('dialog, [role="alertdialog"], [role="dialog"]');
+      for (let panel = dialog || button.parentElement, depth = 0;
+        panel && panel !== document.body && depth < (dialog ? 1 : 5);
+        panel = panel.parentElement, depth++) {
+        if (panel.id === 'root' || panel.matches('.agy-shell, [data-testid="sidebar-split"]')) break;
+        const title = Array.from(panel.querySelectorAll(`${titleSelector}, div, span, p`)).find((el) =>
+          /^delete (?:this )?conversation\s*[?!]?$/i.test(el.textContent.trim()));
+        if (!title) continue;
+        const cancel = Array.from(panel.querySelectorAll(buttonSelector)).find((el) => isAction(el, 'cancel'));
+        if (!cancel) continue;
+        panel.dataset.agyThemedSurface = 'conversation-delete';
+        title.dataset.agyDeleteTitle = '';
+        button.dataset.agyDeleteAction = 'delete';
+        cancel.dataset.agyDeleteAction = 'cancel';
+        break;
+      }
+    }
+  }
+
   function tagThemedSurfaces() {
+    tagConversationDeleteDialog();
     const shellEl = document.querySelector('.agy-shell');
     const rootEl = document.getElementById('root');
     if (shellEl && shellEl.dataset.agyThemedSurface) delete shellEl.dataset.agyThemedSurface;
@@ -2741,6 +2879,9 @@
       ) {
         continue;
       }
+      // Do not treat a confirmation portal or its backdrop as a menu.
+      if (root.matches('[data-agy-themed-surface="conversation-delete"]') ||
+          root.querySelector('[data-agy-themed-surface="conversation-delete"]')) continue;
       const menus = root.querySelectorAll('.agy-overlay, [role="menu"], [role="listbox"], [data-radix-menu-content], .surface-opaque');
       if (menus.length > 0) {
         for (let j = 0; j < menus.length; j++) {
@@ -3114,11 +3255,15 @@
   document.querySelectorAll('[data-agy-tbo-mounted]').forEach(el => delete el.dataset.agyTboMounted);
   const staleBackdrop = document.getElementById('agy-custom-theme-modal-backdrop');
   if (staleBackdrop) staleBackdrop.remove();
-  const staleSidebarBtn = document.getElementById('agy-custom-theme-sidebar-btn');
-  if (staleSidebarBtn) staleSidebarBtn.remove();
+  document.getElementById('agy-suite-sidebar-actions')?.remove();
+  document.getElementById('agy-custom-theme-sidebar-btn')?.remove();
   const staleQuotaWidget = document.getElementById('agy-quota-sidebar-widget');
   if (staleQuotaWidget) staleQuotaWidget.remove();
   document.querySelectorAll('[data-agy-themed-surface]').forEach(el => delete el.dataset.agyThemedSurface);
+  document.querySelectorAll('[data-agy-delete-action], [data-agy-delete-title]').forEach(el => {
+    delete el.dataset.agyDeleteAction;
+    delete el.dataset.agyDeleteTitle;
+  });
   const staleSettingsBtn = document.getElementById('agy-custom-theme-settings-btn');
   if (staleSettingsBtn) staleSettingsBtn.remove();
 

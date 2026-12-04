@@ -1,0 +1,40 @@
+{
+  "port": 24181,
+  "host": "127.0.0.1",
+  "authMode": "codex-local",
+  "codex": {
+    "authFile": "%USERPROFILE%\\.codex\\auth.json",
+    "baseUrl": "https://chatgpt.com/backend-api/codex",
+    "originator": "codex_cli_rs",
+    "version": "0.172.0"
+  },
+  "openai": {
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKeyEnv": "OPENAI_API_KEY",
+    "apiKey": ""
+  },
+  "model": {
+    "id": "gpt-6.2-sol",
+    "alias": "gpt-6.2",
+    "displayName": "GPT-6.2",
+    "contextWindow": 256000,
+    "maxOutputTokens": 65536,
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "defaultEffort": "high",
+    "roles": [
+      "executor",
+      "orchestrator"
+    ]
+  },
+  "backgroundGuard": {
+    "enabled": true,
+    "effort": "low",
+    "maxApproxTokens": 4000
+  }
+}

@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
-$CliExe = Join-Path $RepoRoot 'target\release\agy-theme.exe'
-$DaemonExe = Join-Path $RepoRoot 'target\release\agy-theme-daemon.exe'
+$CliExe = Join-Path $RepoRoot 'target\release\agy-suite.exe'
+$DaemonExe = Join-Path $RepoRoot 'target\release\agy-suite-daemon.exe'
 
 if (-not (Test-Path $CliExe) -or -not (Test-Path $DaemonExe)) {
     $CargoCmd = Get-Command cargo -ErrorAction SilentlyContinue

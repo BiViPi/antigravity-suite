@@ -13,8 +13,8 @@ Creates and applies custom glassmorphic themes (wallpapers, cohesive palettes, c
 - `themes/assets/` — Raster wallpapers (`.webp`/`.png`/`.jpg`) and SVG stickers/corner flourishes.
 - `engine/core.js` — Optimized standalone DOM + CSS injection engine (Zero Live Blur, LRU-capped pre-baked canvas glass, debounced persistence, split-browser hole cutout, live theme settings modal).
 - `src/` — Pure-Rust workspace compiling two compact native binaries:
-  - `target/release/agy-theme` — CLI (`build`, `daemon`, `start`, `stop`, `status`, `install`, `uninstall`, `verify`, `themes`).
-  - `target/release/agy-theme-daemon` — Silent background CDP daemon (`windows_subsystem = "windows"` on Windows — zero console window, zero `.vbs`/`wscript.exe`).
+  - `target/release/agy-suite` — CLI (`build`, `daemon`, `start`, `stop`, `status`, `install`, `uninstall`, `verify`, `themes`).
+  - `target/release/agy-suite-daemon` — Silent background CDP daemon (`windows_subsystem = "windows"` on Windows — zero console window, zero `.vbs`/`wscript.exe`).
 - `references/theme-schema.md` — Exact `themes.json` schema, contrast rules, and Antigravity selector notes.
 
 ## Workflow
@@ -33,17 +33,17 @@ Creates and applies custom glassmorphic themes (wallpapers, cohesive palettes, c
    - Never hardcode personal OS paths (`C:\Users\...`, `/Users/...`, `/home/...`) in JSON, JS, or scripts.
 4. **Compile payload (Native Rust — ~4 ms)**
    - If binaries aren't built yet: `cargo build --release`
-   - Compile payload: `./target/release/agy-theme build` (Windows: `.\target\release\agy-theme.exe build`)
-   - List & validate themes: `./target/release/agy-theme themes`
+   - Compile payload: `./target/release/agy-suite build` (Windows: `.\target\release\agy-suite.exe build`)
+   - List & validate themes: `./target/release/agy-suite themes`
 5. **Run / hot-reload daemon**
-   - **Install + auto-start:** `.\target\release\agy-theme.exe install` (or `.\scripts\install-win.ps1` / `bash scripts/install-unix.sh`)
-   - **Session only (no startup registration):** `.\target\release\agy-theme.exe install --no-startup` (or `agy-theme start`)
+   - **Install + auto-start:** `.\target\release\agy-suite.exe install` (or `.\scripts\install-win.ps1` / `bash scripts/install-unix.sh`)
+   - **Session only (no startup registration):** `.\target\release\agy-suite.exe install --no-startup` (or `agy-suite start`)
    - **Live theme authoring mode:** pass `--watch-themes` so editing `themes/themes.json` auto-rebuilds `dist/theme_payload.js` and hot-reloads Antigravity automatically.
    - If the daemon is already running, rebuilding `dist/theme_payload.js` triggers automatic hot-reload within ~150 ms.
 6. **Verify live via CDP**
-   - Run `.\target\release\agy-theme.exe verify` while Antigravity is open.
+   - Run `.\target\release\agy-suite.exe verify` while Antigravity is open.
    - Confirm `themeActive: true`, `hasLiveBlurRule: false`, valid `.agy-shell` background, and readable composer pills before reporting success.
-   - Check daemon health & RAM: `.\target\release\agy-theme.exe status`
+   - Check daemon health & RAM: `.\target\release\agy-suite.exe status`
 
 ## Non-Negotiable Architecture Rules
 
@@ -57,7 +57,7 @@ Creates and applies custom glassmorphic themes (wallpapers, cohesive palettes, c
 Antigravity v2.33.0+ no longer opens `DevToolsActivePort` by default when launched without `--remote-debugging-port=0`, and its auto-updater relaunches `Antigravity.exe --updated` directly (which can also reset shortcuts).
 
 - **Windows:**
-  1. Re-run `.\target\release\agy-theme.exe install` — it automatically patches `--remote-debugging-port=0` onto `Antigravity.lnk` shortcuts (Desktop, Start Menu, Startup, Taskbar).
+  1. Re-run `.\target\release\agy-suite.exe install` — it automatically patches `--remote-debugging-port=0` onto `Antigravity.lnk` shortcuts (Desktop, Start Menu, Startup, Taskbar).
   2. **Quit Antigravity completely** (System Tray -> Quit, not just closing the window) and reopen from **Start Menu**.
   3. If you launch from a **Taskbar pin**, unpin the old icon and re-pin it from the Start Menu `Antigravity` shortcut.
 - **macOS / Linux:**

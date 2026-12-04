@@ -1,0 +1,13 @@
+{
+  "name": "agy-gpt-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/cli.mjs start",
+    "test": "node --test",
+    "status": "node src/cli.mjs status",
+    "test-tools": "node src/cli.mjs test-tools",
+    "sync-ide": "node src/cli.mjs sync-ide"
+  }
+}

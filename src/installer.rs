@@ -9,9 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
-const SERVICE_LABEL: &str = "io.antigravity.custom-theme";
+const SERVICE_LABEL: &str = "com.antigravity.suite";
 #[cfg(all(unix, not(target_os = "macos")))]
-const SYSTEMD_UNIT: &str = "antigravity-custom-theme.service";
+const SYSTEMD_UNIT: &str = "agy-suite.service";
 
 pub fn read_running_pid(paths: &AppPaths) -> Option<u32> {
     let raw = fs::read_to_string(&paths.pid_file).ok()?;
@@ -47,7 +47,7 @@ pub fn stop_daemon(paths: &AppPaths) -> Result<Option<u32>> {
 
 pub fn start_daemon(paths: &AppPaths, watch_themes: bool) -> Result<u32> {
     if !paths.payload_js.is_file() {
-        println!("[agy-theme] dist/theme_payload.js missing; building payload...");
+        println!("[agy-suite] dist/theme_payload.js missing; building payload...");
         let rep = build_payload(&BuildOptions {
             themes_path: paths.themes_json.clone(),
             engine_path: paths.engine_js.clone(),
@@ -55,7 +55,7 @@ pub fn start_daemon(paths: &AppPaths, watch_themes: bool) -> Result<u32> {
             max_dim: DEFAULT_MAX_DIM,
         })?;
         println!(
-            "[agy-theme] Built {} ({:.1} KB in {} ms).",
+            "[agy-suite] Built {} ({:.1} KB in {} ms).",
             rep.out_path.display(),
             rep.size_bytes as f64 / 1024.0,
             rep.elapsed_ms
@@ -63,7 +63,7 @@ pub fn start_daemon(paths: &AppPaths, watch_themes: bool) -> Result<u32> {
     }
 
     if let Some(old_pid) = stop_daemon(paths)? {
-        println!("[agy-theme] Stopped previous daemon (PID {old_pid}).");
+        println!("[agy-suite] Stopped previous daemon (PID {old_pid}).");
     }
 
     let daemon_exe = resolve_daemon_exe();
@@ -71,7 +71,7 @@ pub fn start_daemon(paths: &AppPaths, watch_themes: bool) -> Result<u32> {
     let is_dedicated_daemon = daemon_exe
         .file_stem()
         .and_then(|s| s.to_str())
-        .map(|s| s.eq_ignore_ascii_case("agy-theme-daemon"))
+        .map(|s| s.eq_ignore_ascii_case("agy-suite-daemon"))
         .unwrap_or(false);
 
     let mut args: Vec<&str> = Vec::new();
@@ -221,7 +221,9 @@ fn ps_single_quote(s: &str) -> String {
 }
 
 #[cfg(windows)]
-const WIN_TASK_NAME: &str = "AntigravityCustomTheme";
+const WIN_TASK_NAME: &str = "AntigravitySuite";
+#[cfg(windows)]
+const WIN_LEGACY_TASK_NAME: &str = "AntigravityCustomTheme";
 
 #[cfg(windows)]
 fn install_windows(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Result<()> {
@@ -245,14 +247,22 @@ fn install_windows(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Re
             r#"
 $TaskName = {task_q}
 $StartupDir = [Environment]::GetFolderPath('Startup')
-$ShortcutPath = Join-Path $StartupDir 'AntigravityCustomTheme.lnk'
+$ShortcutPath = Join-Path $StartupDir 'AntigravitySuite.lnk'
 $TaskRegistered = $false
+
+$LegacyTaskName = {legacy_task_q}
+if (Get-ScheduledTask -TaskName $LegacyTaskName -TaskPath '\' -ErrorAction SilentlyContinue) {{
+    Stop-ScheduledTask -TaskName $LegacyTaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $LegacyTaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+}}
+$LegacyShortcutPath = Join-Path $StartupDir 'AntigravityCustomTheme.lnk'
+if (Test-Path -LiteralPath $LegacyShortcutPath) {{ Remove-Item -LiteralPath $LegacyShortcutPath -ErrorAction Stop }}
 
 try {{
     $Action = New-ScheduledTaskAction -Execute {daemon_q} -Argument {args_q} -WorkingDirectory {root_q}
     $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Description 'Antigravity Custom Theme Rust Daemon' -Force -ErrorAction Stop | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Description 'Antigravity Suite Daemon' -Force -ErrorAction Stop | Out-Null
     Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     $TaskRegistered = $true
     if (Test-Path $ShortcutPath) {{ Remove-Item $ShortcutPath -Force -ErrorAction SilentlyContinue }}
@@ -264,12 +274,13 @@ try {{
     $Sc.Arguments = {args_q}
     $Sc.WorkingDirectory = {root_q}
     $Sc.WindowStyle = 7
-    $Sc.Description = 'Antigravity Custom Theme Rust Daemon'
+    $Sc.Description = 'Antigravity Suite Daemon'
     $Sc.Save()
     Write-Host "[install] Startup shortcut created (direct native Rust binary): $ShortcutPath"
 }}
 "#,
             task_q = ps_single_quote(WIN_TASK_NAME),
+            legacy_task_q = ps_single_quote(WIN_LEGACY_TASK_NAME),
             daemon_q = ps_single_quote(&daemon_str),
             args_q = ps_single_quote(&daemon_args),
             root_q = ps_single_quote(&root_str),
@@ -441,7 +452,7 @@ fn install_linux(paths: &AppPaths, no_startup: bool, watch_themes: bool) -> Resu
         let unit_path = unit_dir.join(SYSTEMD_UNIT);
         let extra = if watch_themes { " --watch-themes" } else { "" };
         let unit = format!(
-            "[Unit]\nDescription=Antigravity Custom Theme Rust Daemon\nAfter=graphical-session.target\n\n[Service]\nType=simple\nWorkingDirectory={}\nExecStart={} --root \"{}\"{extra}\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
+            "[Unit]\nDescription=Antigravity Suite Daemon\nAfter=graphical-session.target\n\n[Service]\nType=simple\nWorkingDirectory={}\nExecStart={} --root \"{}\"{extra}\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
             paths.root.display(),
             daemon_exe.display(),
             paths.root.display()
@@ -469,9 +480,9 @@ fn remove_autostart(paths: &AppPaths) {
     {
         use std::process::Command;
         let ps = format!(
-            "if (Get-ScheduledTask -TaskName {t} -ErrorAction SilentlyContinue) {{ Stop-ScheduledTask -TaskName {t} -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName {t} -Confirm:$false -ErrorAction SilentlyContinue; Write-Host '[uninstall] Removed Windows Scheduled Task: {name}' }}",
-            t = ps_single_quote(WIN_TASK_NAME),
-            name = WIN_TASK_NAME
+            r#"foreach ($t in @({current}, {legacy})) {{ if (Get-ScheduledTask -TaskName $t -TaskPath '\' -ErrorAction SilentlyContinue) {{ Stop-ScheduledTask -TaskName $t -TaskPath '\' -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $t -TaskPath '\' -Confirm:$false -ErrorAction Stop; Write-Host "[uninstall] Removed Windows Scheduled Task: $t" }} }}"#,
+            current = ps_single_quote(WIN_TASK_NAME),
+            legacy = ps_single_quote(WIN_LEGACY_TASK_NAME)
         );
         if let Ok(out) = Command::new("powershell.exe")
             .args([
@@ -491,18 +502,17 @@ fn remove_autostart(paths: &AppPaths) {
         }
 
         if let Some(app_data) = std::env::var_os("APPDATA") {
-            let lnk = Path::new(&app_data)
+            let startup = Path::new(&app_data)
                 .join("Microsoft")
                 .join("Windows")
                 .join("Start Menu")
                 .join("Programs")
-                .join("Startup")
-                .join("AntigravityCustomTheme.lnk");
-            if lnk.is_file() && fs::remove_file(&lnk).is_ok() {
-                println!(
-                    "[uninstall] Removed Windows Startup shortcut: {}",
-                    lnk.display()
-                );
+                .join("Startup");
+            for name in ["AntigravitySuite.lnk", "AntigravityCustomTheme.lnk"] {
+                let lnk = startup.join(name);
+                if lnk.is_file() && fs::remove_file(&lnk).is_ok() {
+                    println!("[uninstall] Removed Windows Startup shortcut: {}", lnk.display());
+                }
             }
         }
         if paths.legacy_vbs.is_file() && fs::remove_file(&paths.legacy_vbs).is_ok() {

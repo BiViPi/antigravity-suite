@@ -1,0 +1,161 @@
+{
+  "port": 24181,
+  "host": "127.0.0.1",
+  "authMode": "codex-local",
+  "codex": {
+    "authFile": "%USERPROFILE%\\.codex\\auth.json",
+    "baseUrl": "https://chatgpt.com/backend-api/codex",
+    "originator": "codex_cli_rs",
+    "version": "0.172.0"
+  },
+  "openai": {
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKeyEnv": "OPENAI_API_KEY",
+    "apiKey": ""
+  },
+  "models": [
+    {
+      "id": "gpt-6.2-sol",
+      "alias": "gpt-6.2",
+      "displayName": "GPT-6.2",
+      "contextWindow": 256000,
+      "maxOutputTokens": 65536,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "high",
+      "roles": [
+        "executor",
+        "orchestrator"
+      ]
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "alias": "gpt-6.2-astra",
+      "displayName": "GPT-6.2-Astra",
+      "contextWindow": 272000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "low",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "alias": "gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "contextWindow": 500000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "low",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "alias": "gpt-6.1-sol",
+      "displayName": "GPT-6.1-Sol",
+      "contextWindow": 500000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "medium",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6-astra",
+      "alias": "gpt-6-astra",
+      "displayName": "GPT-6-Astra",
+      "contextWindow": 272000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "low",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6-sol",
+      "alias": "gpt-6-sol",
+      "displayName": "GPT-6-Sol",
+      "contextWindow": 272000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "medium",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6-luna",
+      "alias": "gpt-6-luna",
+      "displayName": "GPT-6-Luna",
+      "contextWindow": 272000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "medium",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "alias": "gpt-5.6-luna",
+      "displayName": "GPT-5.6-Luna",
+      "contextWindow": 272000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "defaultEffort": "medium",
+      "roles": [
+        "executor"
+      ]
+    }
+  ],
+  "backgroundGuard": {
+    "enabled": true,
+    "effort": "low",
+    "maxApproxTokens": 4000
+  }
+}

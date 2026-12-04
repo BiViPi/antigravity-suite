@@ -1,19 +1,19 @@
-use agy_theme::builder::{build_payload, list_themes, BuildOptions, DEFAULT_MAX_DIM};
-use agy_theme::cdp::verify_live;
-use agy_theme::daemon::{run as run_daemon, DaemonOptions};
-use agy_theme::installer::{install, print_status, start_daemon, stop_daemon, uninstall};
-use agy_theme::paths::AppPaths;
-use agy_theme::sys::process_memory_stats;
+use agy_suite::builder::{build_payload, list_themes, BuildOptions, DEFAULT_MAX_DIM};
+use agy_suite::cdp::verify_live;
+use agy_suite::daemon::{run as run_daemon, DaemonOptions};
+use agy_suite::installer::{install, print_status, start_daemon, stop_daemon, uninstall};
+use agy_suite::paths::AppPaths;
+use agy_suite::sys::process_memory_stats;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn print_help() {
     println!(
-        r#"agy-theme v{} — Ultra-Fast, Low-RAM Rust Custom Theme Engine for Antigravity
+        r#"agy-suite v{} — Antigravity Suite (Theme + PowerTools)
 
 USAGE:
-  agy-theme <COMMAND> [OPTIONS]
+  agy-suite <COMMAND> [OPTIONS]
 
 COMMANDS:
   build       Compile themes/themes.json + engine/core.js -> dist/theme_payload.js
@@ -66,7 +66,7 @@ fn run_cli() -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
             "-V" | "--version" => {
-                println!("agy-theme {}", env!("CARGO_PKG_VERSION"));
+                println!("agy-suite {}", env!("CARGO_PKG_VERSION"));
                 return Ok(ExitCode::SUCCESS);
             }
             other => filtered.push(other.to_string()),
@@ -187,7 +187,7 @@ fn run_cli() -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        other => Err(format!("Unknown command '{other}'. Run `agy-theme --help` for usage.")),
+        other => Err(format!("Unknown command '{other}'. Run `agy-suite --help` for usage.")),
     }
 }
 
@@ -195,7 +195,7 @@ fn main() -> ExitCode {
     match run_cli() {
         Ok(code) => code,
         Err(msg) => {
-            eprintln!("[agy-theme] Error: {msg}");
+            eprintln!("[agy-suite] Error: {msg}");
             ExitCode::FAILURE
         }
     }

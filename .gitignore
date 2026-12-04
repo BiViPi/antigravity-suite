@@ -5,6 +5,7 @@
 dist/
 daemon.log
 daemon.pid
+gateway/gateway.log
 theme_config.json
 theme_config.json.tmp
 silent-start.vbs

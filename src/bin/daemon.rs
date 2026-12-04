@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use agy_theme::daemon::{run, DaemonOptions};
-use agy_theme::paths::AppPaths;
+use agy_suite::daemon::{run, DaemonOptions};
+use agy_suite::paths::AppPaths;
 use std::env;
 use std::path::PathBuf;
 

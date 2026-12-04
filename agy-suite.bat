@@ -4,8 +4,8 @@ chcp 65001 >nul
 
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
-set "CLI_EXE=%REPO_ROOT%\target\release\agy-theme.exe"
-set "DAEMON_EXE=%REPO_ROOT%\target\release\agy-theme-daemon.exe"
+set "CLI_EXE=%REPO_ROOT%\target\release\agy-suite.exe"
+set "DAEMON_EXE=%REPO_ROOT%\target\release\agy-suite-daemon.exe"
 
 pushd "%REPO_ROOT%" >nul 2>&1
 
@@ -16,18 +16,17 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem Direct CLI pass-through if arguments were provided (e.g. agy-theme.bat install)
-if not "%~1"=="" (
-    "%CLI_EXE%" --root "%REPO_ROOT%" %*
-    set "EXIT_CODE=%ERRORLEVEL%"
-    popd >nul 2>&1
-    exit /b %EXIT_CODE%
-)
+rem Direct CLI pass-through if arguments were provided (e.g. agy-suite.bat install)
+if "%~1"=="" goto menu
+"%CLI_EXE%" --root "%REPO_ROOT%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+popd >nul 2>&1
+exit /b %EXIT_CODE%
 
 :menu
 cls
 echo ============================================================
-echo   Antigravity Custom Theme - Rust Edition (Low RAM / Fast)
+echo   Antigravity Suite (Theme + PowerTools) - Rust Edition
 echo ============================================================
 echo   Thu muc: %REPO_ROOT%
 echo.
@@ -123,7 +122,7 @@ if errorlevel 1 (
     goto menu
 )
 "%CLI_EXE%" --root "%REPO_ROOT%" stop >nul 2>&1
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Stop-ScheduledTask -TaskName 'AntigravityCustomTheme' -ErrorAction SilentlyContinue" >nul 2>&1
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Stop-ScheduledTask -TaskName 'AntigravitySuite' -ErrorAction SilentlyContinue" >nul 2>&1
 timeout /t 1 /nobreak >nul
 echo [Build] Dang bien dich ban Release (cargo build --release)...
 cargo build --release
@@ -146,7 +145,7 @@ echo [Setup] Chua co file release binary. Dang kiem tra Rust (cargo)...
 where cargo >nul 2>&1
 if errorlevel 1 (
     echo [Loi] Chua cai Rust toolchain ^(cargo^).
-    echo Hay cai Rust tai https://rustup.rs/ roi mo lai agy-theme.bat.
+    echo Hay cai Rust tai https://rustup.rs/ roi mo lai agy-suite.bat.
     exit /b 1
 )
 echo [Setup] Dang bien dich lan dau (cargo build --release)...

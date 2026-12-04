@@ -1,9 +1,9 @@
-use agy_theme::builder::{build_payload, list_themes, percent_encode_svg, BuildOptions, DEFAULT_MAX_DIM};
-use agy_theme::cdp::{
+use agy_suite::builder::{build_payload, list_themes, percent_encode_svg, BuildOptions, DEFAULT_MAX_DIM};
+use agy_suite::cdp::{
     evaluate_once, fetch_targets, filter_antigravity_pages, CdpTarget,
 };
-use agy_theme::config::{read_config, save_config_merge};
-use agy_theme::ws::compute_accept_key;
+use agy_suite::config::{read_config, save_config_merge};
+use agy_suite::ws::compute_accept_key;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -113,7 +113,7 @@ fn test_svg_percent_encoding_matches_browser_data_uri() {
 fn test_build_payload_preserves_order_and_inlines_assets() {
     let root = repo_root();
     let out_path = std::env::temp_dir().join(format!(
-        "agy_theme_test_payload_{}.js",
+        "agy_suite_test_payload_{}.js",
         std::process::id()
     ));
     let _ = fs::remove_file(&out_path);
@@ -126,7 +126,7 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
     })
     .expect("build_payload should succeed");
 
-    assert_eq!(report.theme_names.first().map(String::as_str), Some("WLOP Cosmic"));
+    assert_eq!(report.theme_names.first().map(String::as_str), Some("Moonlit Aurora Shore"));
     assert!(report.theme_names.len() >= 5);
 
     let compiled = fs::read_to_string(&out_path).expect("compiled payload readable");
@@ -142,7 +142,7 @@ fn test_build_payload_preserves_order_and_inlines_assets() {
 fn test_powertools_bundled_and_real_db_smoke() {
     let root = repo_root();
     let out_path = std::env::temp_dir().join(format!(
-        "agy_theme_pt_payload_{}.js",
+        "agy_suite_pt_payload_{}.js",
         std::process::id()
     ));
     let _ = fs::remove_file(&out_path);
@@ -158,9 +158,9 @@ fn test_powertools_bundled_and_real_db_smoke() {
     assert!(compiled.contains("__ANTIGRAVITY_SET_DASHBOARD__"));
     let _ = fs::remove_file(&out_path);
 
-    let data_dir = agy_theme::paths::resolve_antigravity_data_dir();
+    let data_dir = agy_suite::paths::resolve_antigravity_data_dir();
     if data_dir.join("conversations").is_dir() {
-        let mut cache = agy_theme::telemetry::DashboardCache::default();
+        let mut cache = agy_suite::telemetry::DashboardCache::default();
         let dash = cache.build_dashboard(&data_dir, 365, 420, true);
         assert!(dash.ok);
         assert_eq!(dash.heatmap.len(), 371);
@@ -175,7 +175,7 @@ fn test_powertools_bundled_and_real_db_smoke() {
             dash.summary.total_cost_usd
         );
         if let Some(first_req) = dash.requests.first() {
-            let tel = agy_theme::telemetry::build_session_telemetry(&data_dir, &first_req.conversation_id);
+            let tel = agy_suite::telemetry::build_session_telemetry(&data_dir, &first_req.conversation_id);
             assert!(tel.ok);
             println!(
                 "REAL_SESSION_SMOKE: conv={}, ctx_pct={:?}, compactions={:?}, cache_hit={:?}, tps={:?}",
@@ -193,7 +193,7 @@ fn test_powertools_bundled_and_real_db_smoke() {
 fn test_list_themes_reports_all_presets() {
     let themes = list_themes(&repo_root().join("themes").join("themes.json"))
         .expect("list_themes should succeed");
-    assert_eq!(themes[0].name, "WLOP Cosmic");
+    assert_eq!(themes[0].name, "Moonlit Aurora Shore");
     assert!(themes[0].has_wallpaper);
     assert!(themes.iter().any(|t| t.name == "Kyoto Matcha Light" && t.is_light));
 }
@@ -201,7 +201,7 @@ fn test_list_themes_reports_all_presets() {
 #[test]
 fn test_config_atomic_merge_roundtrip() {
     let cfg_path = std::env::temp_dir().join(format!(
-        "agy_theme_test_cfg_{}.json",
+        "agy_suite_test_cfg_{}.json",
         std::process::id()
     ));
     let _ = fs::remove_file(&cfg_path);
@@ -422,7 +422,7 @@ fn test_raster_downscale_and_alpha_avatar_encoding() {
 
 #[test]
 fn test_quota_parse_hub_discovery_json() {
-    use agy_theme::quota::parse_hub_discovery_json;
+    use agy_suite::quota::parse_hub_discovery_json;
 
     let valid = r#"{
         "pid": 12345,
@@ -445,7 +445,7 @@ fn test_quota_parse_hub_discovery_json() {
 
 #[test]
 fn test_quota_parse_summary_groups() {
-    use agy_theme::quota::parse_quota_response;
+    use agy_suite::quota::parse_quota_response;
 
     let status = json!({
         "userStatus": {
@@ -483,7 +483,7 @@ fn test_quota_parse_summary_groups() {
 
 #[test]
 fn test_quota_parse_fallback_client_model_configs() {
-    use agy_theme::quota::parse_quota_response;
+    use agy_suite::quota::parse_quota_response;
 
     let status = json!({
         "userStatus": {

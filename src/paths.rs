@@ -86,7 +86,7 @@ pub fn resolve_root_dir(explicit_root: Option<&Path>) -> PathBuf {
         }
     }
 
-    // 2. Walk up from the executable path (handles target/release/agy-theme-daemon.exe, bin/, etc.).
+    // 2. Walk up from the executable path (handles target/release/agy-suite-daemon.exe, bin/, etc.).
     if let Ok(exe) = env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             for ancestor in exe_dir.ancestors().take(5) {
@@ -103,9 +103,9 @@ pub fn resolve_root_dir(explicit_root: Option<&Path>) -> PathBuf {
 
 pub fn resolve_daemon_exe() -> PathBuf {
     let daemon_name = if cfg!(windows) {
-        "agy-theme-daemon.exe"
+        "agy-suite-daemon.exe"
     } else {
-        "agy-theme-daemon"
+        "agy-suite-daemon"
     };
 
     if let Ok(exe) = env::current_exe() {

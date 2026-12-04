@@ -3,8 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-CLI_BIN="$REPO_ROOT/target/release/agy-theme"
-DAEMON_BIN="$REPO_ROOT/target/release/agy-theme-daemon"
+CLI_BIN="$REPO_ROOT/target/release/agy-suite"
+DAEMON_BIN="$REPO_ROOT/target/release/agy-suite-daemon"
 
 if [ ! -x "$CLI_BIN" ] || [ ! -x "$DAEMON_BIN" ]; then
     if ! command -v cargo >/dev/null 2>&1; then

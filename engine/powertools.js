@@ -935,30 +935,19 @@
   // ---- 1B. Sidebar Button & Dedicated Powertools Dashboard ----
   function injectPowertoolsSidebarButton() {
     if (document.getElementById(PT_SIDEBAR_BTN_ID)) return;
-    const themeBtn = document.getElementById('agy-custom-theme-sidebar-btn');
-    let anchor = themeBtn;
-    if (!anchor) {
-      const sidebars = document.querySelectorAll('[data-testid="sidebar-split"] > :first-child, aside, [data-sidebar="true"], .bg-sidebar');
-      for (const sb of sidebars) {
-        const link = sb.querySelector('a[href="/customizations"]');
-        if (link) {
-          anchor = link.closest('a, button, div[role="button"], .group\\/headerbtn') || link;
-          break;
-        }
-      }
-    }
-    if (!anchor || !anchor.parentNode) return;
+    const actions = document.getElementById('agy-suite-sidebar-actions');
+    if (!actions) return;
 
     const btn = document.createElement('button');
     btn.id = PT_SIDEBAR_BTN_ID;
     btn.type = 'button';
     btn.className = 'w-full flex items-center gap-2.5 px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground rounded-lg transition-colors cursor-pointer select-none';
-    btn.style.cssText = 'text-align: left;';
+    btn.style.cssText = 'width:100%; min-width:0; text-align:left;';
     btn.innerHTML = `
       <svg class="agy-pt-bolt-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Powertools</span>
     `;
-    anchor.parentNode.insertBefore(btn, anchor.nextSibling);
+    actions.append(btn);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       openPowertoolsDashboard();

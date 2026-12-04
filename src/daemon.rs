@@ -90,7 +90,7 @@ fn build_injected_source(paths: &AppPaths, missing_logged: &AtomicBool, echo_std
             append_log(
                 &paths.log_file,
                 &format!(
-                    "Payload not built yet ({}). Run: agy-theme build",
+                    "Payload not built yet ({}). Run: agy-suite build",
                     paths.payload_js.display()
                 ),
                 echo_stdout,

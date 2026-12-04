@@ -1,20 +1,20 @@
 [package]
-name = "agy-theme"
+name = "agy-suite"
 version = "1.0.0"
 edition = "2021"
-description = "Ultra-fast, ultra-low-RAM Rust CDP custom theme engine & daemon for Antigravity"
+description = "Rust companion suite for Antigravity: Custom Themes, PowerTools, and Sidebar Quota Widget"
 license = "MIT"
 
 [lib]
-name = "agy_theme"
+name = "agy_suite"
 path = "src/lib.rs"
 
 [[bin]]
-name = "agy-theme"
+name = "agy-suite"
 path = "src/main.rs"
 
 [[bin]]
-name = "agy-theme-daemon"
+name = "agy-suite-daemon"
 path = "src/bin/daemon.rs"
 
 [dependencies]
