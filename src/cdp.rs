@@ -2,7 +2,9 @@ use crate::paths::read_port_info;
 use crate::ws::{WsClient, WsEvent};
 use crate::Result;
 use serde::Deserialize;
+use crate::quota::discover_hub_entries;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -174,7 +176,40 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub fn filter_antigravity_pages(targets: Vec<CdpTarget>) -> Vec<CdpTarget> {
+/// Parses `<port>` from `http://127.0.0.1:<port>...`, `http://localhost:<port>...` or `http://[::1]:<port>...`.
+fn extract_loopback_http_port(url: &str) -> Option<u16> {
+    let rest = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
+        .iter()
+        .find_map(|p| url.strip_prefix(p))?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let after = &rest[digits.len()..];
+    if !(after.is_empty() || after.starts_with('/') || after.starts_with('?') || after.starts_with('#')) {
+        return None;
+    }
+    let port: u16 = digits.parse().ok()?;
+    if port > 0 {
+        Some(port)
+    } else {
+        None
+    }
+}
+
+fn has_antigravity_title(title: &str) -> bool {
+    let t = title.trim();
+    t == "Antigravity"
+        || t.ends_with(" - Antigravity")
+        || t.ends_with(" \u{2014} Antigravity")
+        || t.ends_with(" | Antigravity")
+}
+
+/// Filters CDP targets to Antigravity UI pages.
+/// Antigravity <= v2.39 served the UI on `https://127.0.0.1:<port>`; v2.40+ serves it on
+/// `http://127.0.0.1:<hub httpPort>`, which is matched against live hub ports so that user
+/// dev servers (e.g. `http://127.0.0.1:3000/`) are never attached.
+pub fn filter_antigravity_pages_with_hub_ports(
+    targets: Vec<CdpTarget>,
+    hub_ports: &HashSet<u16>,
+) -> Vec<CdpTarget> {
     targets
         .into_iter()
         .filter(|t| {
@@ -184,16 +219,51 @@ pub fn filter_antigravity_pages(targets: Vec<CdpTarget>) -> Vec<CdpTarget> {
             if t.url.starts_with("devtools://")
                 || t.url.starts_with("chrome-extension://")
                 || t.url.starts_with("data:")
+                || t.url.starts_with("about:")
+                || t.url.starts_with("chrome://")
+                || t.url.starts_with("blob:")
             {
                 return false;
             }
-            // Antigravity's Electron UI runs on https://127.0.0.1:<port>/... (or workbench/launchpad).
-            // Never attach to user dev servers (e.g. http://127.0.0.1:3000/) inside the split browser!
-            t.url.starts_with("https://127.0.0.1:")
+            if t.url.starts_with("https://127.0.0.1:")
                 || t.url.contains("workbench")
                 || t.url.contains("launchpad")
+            {
+                return true;
+            }
+            match extract_loopback_http_port(&t.url) {
+                Some(port) => {
+                    if hub_ports.is_empty() {
+                        has_antigravity_title(&t.title)
+                    } else {
+                        hub_ports.contains(&port)
+                    }
+                }
+                None => false,
+            }
         })
         .collect()
+}
+
+pub fn filter_antigravity_pages(targets: Vec<CdpTarget>) -> Vec<CdpTarget> {
+    let needs_hub = targets.iter().any(|t| {
+        t.target_type == "page"
+            && !t.url.contains("workbench")
+            && !t.url.contains("launchpad")
+            && extract_loopback_http_port(&t.url).is_some()
+    });
+    let mut hub_ports: HashSet<u16> = HashSet::new();
+    if needs_hub {
+        for c in discover_hub_entries() {
+            if let Some(p) = c.info.http_port {
+                hub_ports.insert(p);
+            }
+            if let Some(p) = c.info.https_port {
+                hub_ports.insert(p);
+            }
+        }
+    }
+    filter_antigravity_pages_with_hub_ports(targets, &hub_ports)
 }
 
 pub fn connect_ws(ws_url: &str, read_timeout: Duration) -> Result<WsClient> {

@@ -269,6 +269,40 @@ fn test_filter_antigravity_pages() {
 }
 
 #[test]
+fn test_filter_antigravity_pages_v240_http_hub_ports() {
+    use agy_suite::cdp::filter_antigravity_pages_with_hub_ports;
+    use std::collections::HashSet;
+    let mk = |id: &str, title: &str, url: &str| CdpTarget {
+        id: id.into(),
+        target_type: "page".into(),
+        title: title.into(),
+        url: url.into(),
+        web_socket_debugger_url: format!("ws://127.0.0.1:9222/devtools/page/{id}"),
+    };
+    let make = || {
+        vec![
+            mk("a", "Chat - Antigravity", "http://127.0.0.1:57062/c/033bfb73?project=x"),
+            mk("b", "Docs - Antigravity", "http://127.0.0.1:3000/"),
+            mk("c", "", "data:text/html,<html></html>"),
+        ]
+    };
+    let hubs: HashSet<u16> = [57061u16, 57062u16].into_iter().collect();
+    let f = filter_antigravity_pages_with_hub_ports(make(), &hubs);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].id, "a");
+
+    let empty: HashSet<u16> = HashSet::new();
+    let mut t = vec![
+        mk("a", "Chat - Antigravity", "http://127.0.0.1:57062/c/abc"),
+        mk("d", "User Local Dev Server", "http://127.0.0.1:3000/"),
+    ];
+    t.extend(make().into_iter().filter(|x| x.id == "c"));
+    let f2 = filter_antigravity_pages_with_hub_ports(t, &empty);
+    assert_eq!(f2.len(), 1);
+    assert_eq!(f2[0].id, "a");
+}
+
+#[test]
 fn test_mock_cdp_http_and_websocket_evaluate() {
     let http_listener = TcpListener::bind("127.0.0.1:0").expect("bind mock http");
     let http_port = http_listener.local_addr().unwrap().port();
