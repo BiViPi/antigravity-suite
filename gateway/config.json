@@ -18,7 +18,7 @@
       "id": "gpt-6.2-sol",
       "alias": "gpt-6.2",
       "displayName": "GPT-6.2",
-      "contextWindow": 256000,
+      "contextWindow": 500000,
       "maxOutputTokens": 65536,
       "reasoning": true,
       "efforts": [
@@ -37,7 +37,7 @@
       "id": "gpt-6.2-astra",
       "alias": "gpt-6.2-astra",
       "displayName": "GPT-6.2-Astra",
-      "contextWindow": 272000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -54,7 +54,7 @@
       "id": "gpt-6.1-terra",
       "alias": "gpt-6.1-terra",
       "displayName": "GPT-6.1 Terra",
-      "contextWindow": 500000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -71,7 +71,7 @@
       "id": "gpt-6.1-sol",
       "alias": "gpt-6.1-sol",
       "displayName": "GPT-6.1-Sol",
-      "contextWindow": 500000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -88,7 +88,7 @@
       "id": "gpt-6-astra",
       "alias": "gpt-6-astra",
       "displayName": "GPT-6-Astra",
-      "contextWindow": 272000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -105,7 +105,7 @@
       "id": "gpt-6-sol",
       "alias": "gpt-6-sol",
       "displayName": "GPT-6-Sol",
-      "contextWindow": 272000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -122,7 +122,7 @@
       "id": "gpt-6-luna",
       "alias": "gpt-6-luna",
       "displayName": "GPT-6-Luna",
-      "contextWindow": 272000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -139,7 +139,7 @@
       "id": "gpt-5.6-luna",
       "alias": "gpt-5.6-luna",
       "displayName": "GPT-5.6-Luna",
-      "contextWindow": 272000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "reasoning": true,
       "efforts": [
@@ -148,6 +148,24 @@
         "high"
       ],
       "defaultEffort": "medium",
+      "roles": [
+        "executor"
+      ]
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "alias": "gpt-6.3-astra",
+      "displayName": "GPT-6.3-Astra",
+      "contextWindow": 872000,
+      "maxOutputTokens": 128000,
+      "reasoning": true,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultEffort": "low",
       "roles": [
         "executor"
       ]

@@ -38,6 +38,16 @@ function injectModel(doc, model, slots, grouped) {
       quotaInfo: { remainingFraction: 1.0 },
       thinkingLevel,
     };
+    // Desktop 2.40 defaults to 256k even when the catalog advertises more.
+    if (model.id.startsWith('gpt-') && model.contextWindow > 256000) {
+      doc.models[keys[i]].modelExperiments = {
+        experiments: {
+          CASCADE_USE_EXPERIMENT_CHECKPOINTER: {
+            stringValue: JSON.stringify({ max_token_limit: model.contextWindow }),
+          },
+        },
+      };
+    }
   }
   const defaultModelId = base + '-' + model.defaultEffort;
   if (grouped) {
@@ -158,6 +168,7 @@ function upstreamRequest(url, options, body) {
 
 export function createCloudCodeProxy(cfg, { send = upstreamRequest } = {}) {
   let preferred = 0;
+  let lastLimits;
   return async function proxy(req, res, url, signal) {
     const body = await bytes(req);
     const headers = forwardHeaders(req.headers);
@@ -200,6 +211,23 @@ export function createCloudCodeProxy(cfg, { send = upstreamRequest } = {}) {
         const doc = JSON.parse(decode(original));
         const before = JSON.stringify(doc);
         const after = JSON.stringify(mutate(doc, cfg));
+        if (mutate === injectCatalog) {
+          const limits = JSON.stringify(configuredModels(cfg).map(({ alias, efforts, contextWindow }) => {
+            const variants = efforts.map(level => {
+              const entry = doc?.models?.[`byom/${alias}-${level}`];
+              if (!Number.isSafeInteger(entry?.maxTokens) || !Number.isSafeInteger(entry?.maxOutputTokens)) return 'missing';
+              const checkpoint = entry.modelExperiments?.experiments?.CASCADE_USE_EXPERIMENT_CHECKPOINTER;
+              const limit = checkpoint?.stringValue === JSON.stringify({ max_token_limit: contextWindow })
+                ? contextWindow : 'unconfirmed';
+              return `${entry.maxTokens}/${entry.maxOutputTokens}/${limit}`;
+            });
+            return [alias, ...new Set(variants)];
+          }));
+          if (limits !== lastLimits) {
+            console.log('[cloudcode] catalog total/output/checkpoint ' + limits);
+          }
+          lastLimits = limits;
+        }
         if (after !== before) {
           output = Buffer.from(after);
           delete responseHeaders['content-encoding'];
