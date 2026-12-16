@@ -76,6 +76,100 @@ pub fn is_pid_alive(pid: u32) -> bool {
     unsafe { kill(pid as i32, 0) == 0 }
 }
 
+/// Returns `true` iff `name` (basename or filename) matches the `agy-suite` or `agy-suite-daemon` binary.
+pub fn is_suite_exe_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    stem == "agy-suite-daemon" || stem == "agy-suite"
+}
+
+/// Returns the executable basename of `pid`, or `None` if inaccessible / exited.
+#[cfg(windows)]
+pub fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let base = full.rsplit(['\\', '/']).next().unwrap_or(&full).trim();
+        if base.is_empty() {
+            None
+        } else {
+            Some(base.to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    if let Ok(target) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        let raw = target.to_string_lossy();
+        let cleaned = raw.strip_suffix(" (deleted)").unwrap_or(&raw);
+        if let Some(base) = cleaned.rsplit('/').next().filter(|s| !s.is_empty()) {
+            return Some(base.to_string());
+        }
+    }
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let trimmed = comm.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let out = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim();
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed).trim();
+    if base.is_empty() {
+        None
+    } else {
+        Some(base.to_string())
+    }
+}
+
+/// Verifies that `pid` is alive AND belongs to `agy-suite` / `agy-suite-daemon`, preventing stale-PID reuse collisions.
+pub fn is_daemon_pid_alive(pid: u32) -> bool {
+    if !is_pid_alive(pid) {
+        return false;
+    }
+    process_exe_name(pid)
+        .map(|n| is_suite_exe_name(&n))
+        .unwrap_or(false)
+}
+
 #[cfg(windows)]
 pub fn terminate_pid(pid: u32) -> bool {
     if pid == 0 {

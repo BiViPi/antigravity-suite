@@ -1,7 +1,7 @@
 use crate::builder::{build_payload, BuildOptions, DEFAULT_MAX_DIM};
 use crate::cdp::{cleanup_open_pages, fetch_targets, filter_antigravity_pages};
 use crate::paths::{read_port_info, resolve_daemon_exe, resolve_port_file, AppPaths};
-use crate::sys::{is_pid_alive, process_memory_stats, spawn_detached, terminate_pid};
+use crate::sys::{is_daemon_pid_alive, process_memory_stats, spawn_detached, terminate_pid};
 use crate::Result;
 use std::fs;
 use std::path::Path;
@@ -16,7 +16,7 @@ const SYSTEMD_UNIT: &str = "agy-suite.service";
 pub fn read_running_pid(paths: &AppPaths) -> Option<u32> {
     let raw = fs::read_to_string(&paths.pid_file).ok()?;
     let pid: u32 = raw.trim().parse().ok()?;
-    if pid > 0 && is_pid_alive(pid) {
+    if pid > 0 && is_daemon_pid_alive(pid) {
         Some(pid)
     } else {
         None
@@ -29,11 +29,11 @@ pub fn stop_daemon(paths: &AppPaths) -> Result<Option<u32>> {
     }
     let raw = fs::read_to_string(&paths.pid_file).unwrap_or_default();
     let pid: u32 = raw.trim().parse().unwrap_or(0);
-    let stopped = if pid > 0 && is_pid_alive(pid) {
+    let stopped = if pid > 0 && is_daemon_pid_alive(pid) {
         terminate_pid(pid);
         for _ in 0..10 {
             thread::sleep(Duration::from_millis(80));
-            if !is_pid_alive(pid) {
+            if !is_daemon_pid_alive(pid) {
                 break;
             }
         }

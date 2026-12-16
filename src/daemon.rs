@@ -3,7 +3,7 @@ use crate::cdp::{connect_ws, fetch_targets, filter_antigravity_pages, CdpTarget}
 use crate::config::{append_log, read_config, save_config_merge};
 use crate::paths::{read_port_info, resolve_antigravity_data_dir, resolve_port_file, AppPaths};
 use crate::quota::fetch_quota_snapshot_json;
-use crate::sys::{is_pid_alive, register_shutdown_flag, trim_working_set};
+use crate::sys::{is_daemon_pid_alive, register_shutdown_flag, trim_working_set};
 use crate::telemetry::{
     build_session_telemetry, is_valid_conversation_id, session_watch_paths, DashboardCache,
 };
@@ -58,7 +58,7 @@ fn acquire_pid_lock(paths: &AppPaths, echo_stdout: bool) -> Result<Option<PidGua
     let my_pid = std::process::id();
     if let Ok(raw) = fs::read_to_string(&paths.pid_file) {
         if let Ok(existing_pid) = raw.trim().parse::<u32>() {
-            if existing_pid != 0 && existing_pid != my_pid && is_pid_alive(existing_pid) {
+            if existing_pid != 0 && existing_pid != my_pid && is_daemon_pid_alive(existing_pid) {
                 append_log(
                     &paths.log_file,
                     &format!(

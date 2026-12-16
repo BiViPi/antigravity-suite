@@ -554,3 +554,38 @@ fn test_quota_parse_fallback_client_model_configs() {
     assert_eq!(snap.groups[1].title, "Claude and GPT models");
     assert_eq!(snap.groups[1].quotas[0].remaining, 100);
 }
+
+#[test]
+fn test_daemon_pid_verification_ignores_non_suite_processes() {
+    use agy_suite::installer::{read_running_pid, stop_daemon};
+    use agy_suite::paths::AppPaths;
+    use agy_suite::sys::{is_daemon_pid_alive, is_suite_exe_name, process_exe_name};
+
+    assert!(is_suite_exe_name("agy-suite-daemon.exe"));
+    assert!(is_suite_exe_name("AGY-SUITE-DAEMON.EXE"));
+    assert!(is_suite_exe_name("agy-suite-daemon"));
+    assert!(is_suite_exe_name("agy-suite.exe"));
+    assert!(is_suite_exe_name("agy-suite"));
+    assert!(!is_suite_exe_name("pythonw.exe"));
+    assert!(!is_suite_exe_name("Antigravity.exe"));
+    assert!(!is_suite_exe_name("agy-suite-other.exe"));
+    assert!(!is_suite_exe_name(""));
+
+    let my_pid = std::process::id();
+    let exe_name = process_exe_name(my_pid).expect("process_exe_name for self");
+    assert!(!exe_name.is_empty());
+    assert!(!is_daemon_pid_alive(my_pid));
+
+    let tmp = std::env::temp_dir().join(format!("agy_pid_verify_test_{my_pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let paths = AppPaths::discover(Some(&tmp));
+    fs::write(&paths.pid_file, my_pid.to_string()).unwrap();
+
+    assert_eq!(read_running_pid(&paths), None);
+    let stopped = stop_daemon(&paths).expect("stop_daemon should succeed");
+    assert_eq!(stopped, None);
+    assert!(!paths.pid_file.exists());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
