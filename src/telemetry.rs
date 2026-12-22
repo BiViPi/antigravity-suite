@@ -3,9 +3,9 @@ use crate::protobuf::ProtoFields;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -576,6 +576,101 @@ pub fn decode_generation(index: i64, bytes: &[u8]) -> Option<DecodedGeneration> 
     })
 }
 
+fn parse_step_timing(meta_bytes: &[u8]) -> StepTiming {
+    if let Ok(f) = ProtoFields::parse(meta_bytes) {
+        StepTiming {
+            created_ms: f.timestamp_ms(1),
+            viewable_ms: f.timestamp_ms(6),
+            finished_ms: f.timestamp_ms(7),
+            completed_ms: f.timestamp_ms(8),
+            started_ms: f.timestamp_ms(32),
+        }
+    } else {
+        StepTiming::default()
+    }
+}
+
+fn lookup_step_timing(stmt: &mut rusqlite::Statement<'_>, idx: i64) -> Option<StepTiming> {
+    let meta: Option<Vec<u8>> = stmt.query_row([idx], |r| r.get(0)).ok()?;
+    Some(parse_step_timing(&meta.unwrap_or_default()))
+}
+
+#[derive(Debug, Clone)]
+struct ParsedCheckpointMeta {
+    model_enum: Option<i64>,
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    output_tokens: u64,
+    thinking_tokens: u64,
+    req_id: String,
+    duration_ms: Option<f64>,
+    timestamp_ms: Option<f64>,
+}
+
+fn parse_checkpoint_metadata(metadata_bytes: &[u8], timing: &StepTiming) -> Option<ParsedCheckpointMeta> {
+    let f = ProtoFields::parse(metadata_bytes).ok()?;
+    let usage9 = f.nested(9);
+    let has_u9 = !usage9.is_empty()
+        && (usage9.first_u64(2).unwrap_or(0) > 0
+            || usage9.first_u64(3).unwrap_or(0) > 0
+            || usage9.first_u64(5).unwrap_or(0) > 0);
+    let usage = if has_u9 {
+        usage9
+    } else {
+        f.nested(28).nested(2)
+    };
+    if usage.is_empty() {
+        return None;
+    }
+    let model_enum = usage.first_i64(1).filter(|&v| v != 0);
+    let input_tokens = usage.first_u64(2).unwrap_or(0);
+    let output_tokens = usage.first_u64(3).unwrap_or(0);
+    let cache_read_tokens = usage.first_u64(5).unwrap_or(0);
+    let thinking_tokens = usage.first_u64(9).unwrap_or(0);
+    if input_tokens == 0 && output_tokens == 0 && cache_read_tokens == 0 {
+        return None;
+    }
+    let mut req_id = usage.first_string(7);
+    if req_id.is_empty() {
+        req_id = usage.first_string(11);
+    }
+    if req_id.is_empty() {
+        req_id = f.first_string(35);
+    }
+    let end_ms = timing.completed_ms.or(timing.finished_ms);
+    let start_ms = timing.created_ms.or(timing.started_ms);
+    let duration_ms = match (start_ms, end_ms) {
+        (Some(s), Some(e)) if e >= s => Some(e - s),
+        _ => None,
+    };
+    Some(ParsedCheckpointMeta {
+        model_enum,
+        input_tokens,
+        cache_read_tokens,
+        output_tokens,
+        thinking_tokens,
+        req_id,
+        duration_ms,
+        timestamp_ms: start_ms.or(end_ms),
+    })
+}
+
+fn read_steps_table_cols(conn: &Connection) -> (bool, bool, bool) {
+    let mut cols: HashSet<String> = HashSet::new();
+    if let Ok(mut stmt) = conn.prepare("PRAGMA table_info(steps)") {
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) {
+            for col in rows.flatten() {
+                cols.insert(col);
+            }
+        }
+    }
+    (
+        cols.contains("step_type"),
+        cols.contains("status"),
+        cols.contains("step_payload"),
+    )
+}
+
 pub fn read_conversation_db(db_path: &Path) -> Option<ConversationDb> {
     if !db_path.is_file() {
         return None;
@@ -650,17 +745,7 @@ pub fn read_conversation_db(db_path: &Path) -> Option<ConversationDb> {
             .unwrap_or_default()
     };
 
-    let mut cols: HashSet<String> = HashSet::new();
-    if let Ok(mut stmt) = conn.prepare("PRAGMA table_info(steps)") {
-        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) {
-            for col in rows.flatten() {
-                cols.insert(col);
-            }
-        }
-    }
-    let has_step_type = cols.contains("step_type");
-    let has_status = cols.contains("status");
-    let has_payload = cols.contains("step_payload");
+    let (has_step_type, has_status, has_payload) = read_steps_table_cols(&conn);
 
     let mut times: HashMap<i64, StepTiming> = HashMap::new();
     struct CheckpointRow {
@@ -671,44 +756,66 @@ pub fn read_conversation_db(db_path: &Path) -> Option<ConversationDb> {
     }
     let mut checkpoint_rows: Vec<CheckpointRow> = Vec::new();
 
-    let step_sql = if has_step_type {
-        if has_status {
-            "SELECT idx, step_type, status, metadata FROM steps ORDER BY idx"
+    if has_step_type {
+        let cp_sql = if has_status {
+            "SELECT idx, status, metadata FROM steps WHERE step_type = 23 ORDER BY idx"
         } else {
-            "SELECT idx, step_type, NULL as status, metadata FROM steps ORDER BY idx"
-        }
-    } else {
-        "SELECT idx, NULL as step_type, NULL as status, metadata FROM steps ORDER BY idx"
-    };
-
-    if let Ok(mut stmt) = conn.prepare(step_sql) {
-        if let Ok(rows) = stmt.query_map([], |row| {
-            let idx: i64 = row.get(0)?;
-            let step_type: Option<i64> = row.get(1)?;
-            let status: Option<i64> = row.get(2)?;
-            let metadata: Option<Vec<u8>> = row.get(3)?;
-            Ok((idx, step_type, status, metadata.unwrap_or_default()))
-        }) {
-            for (idx, step_type, status, meta_bytes) in rows.flatten() {
-                let timing = if let Ok(f) = ProtoFields::parse(&meta_bytes) {
-                    StepTiming {
-                        created_ms: f.timestamp_ms(1),
-                        viewable_ms: f.timestamp_ms(6),
-                        finished_ms: f.timestamp_ms(7),
-                        completed_ms: f.timestamp_ms(8),
-                        started_ms: f.timestamp_ms(32),
-                    }
-                } else {
-                    StepTiming::default()
-                };
-                times.insert(idx, timing.clone());
-                if step_type == Some(23) {
+            "SELECT idx, NULL as status, metadata FROM steps WHERE step_type = 23 ORDER BY idx"
+        };
+        if let Ok(mut stmt) = conn.prepare(cp_sql) {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                let idx: i64 = row.get(0)?;
+                let status: Option<i64> = row.get(1)?;
+                let metadata: Option<Vec<u8>> = row.get(2)?;
+                Ok((idx, status, metadata.unwrap_or_default()))
+            }) {
+                for (idx, status, meta_bytes) in rows.flatten() {
+                    let timing = parse_step_timing(&meta_bytes);
+                    times.insert(idx, timing.clone());
                     checkpoint_rows.push(CheckpointRow {
                         idx,
                         status,
                         metadata_bytes: meta_bytes,
                         timing,
                     });
+                }
+            }
+        }
+    }
+
+    // Fetch timestamps only for generation step indices via PK lookup instead of scanning all steps.
+    if let Ok(mut step_stmt) = conn.prepare("SELECT metadata FROM steps WHERE idx = ?1") {
+        let mut min_steps: BTreeSet<i64> = BTreeSet::new();
+        for g in &generations {
+            if let Some(&min_si) = g.step_indices.iter().min() {
+                min_steps.insert(min_si);
+            }
+        }
+        for si in min_steps {
+            if !times.contains_key(&si) {
+                if let Some(timing) = lookup_step_timing(&mut step_stmt, si) {
+                    times.insert(si, timing);
+                }
+            }
+        }
+        for g in &generations {
+            if g.step_indices.len() <= 1 {
+                continue;
+            }
+            let min_has_created = g
+                .step_indices
+                .iter()
+                .min()
+                .and_then(|si| times.get(si))
+                .and_then(|t| t.created_ms)
+                .is_some();
+            if !min_has_created {
+                for &si in &g.step_indices {
+                    if !times.contains_key(&si) {
+                        if let Some(timing) = lookup_step_timing(&mut step_stmt, si) {
+                            times.insert(si, timing);
+                        }
+                    }
                 }
             }
         }
@@ -742,68 +849,37 @@ pub fn read_conversation_db(db_path: &Path) -> Option<ConversationDb> {
             }
         }
         if !covered_steps.contains(&row.idx) {
-            if let Ok(f) = ProtoFields::parse(&row.metadata_bytes) {
-                let usage9 = f.nested(9);
-                let has_u9 = !usage9.is_empty()
-                    && (usage9.first_u64(2).unwrap_or(0) > 0
-                        || usage9.first_u64(3).unwrap_or(0) > 0
-                        || usage9.first_u64(5).unwrap_or(0) > 0);
-                let usage = if has_u9 {
-                    usage9
-                } else {
-                    f.nested(28).nested(2)
-                };
-                if !usage.is_empty() {
-                    let model_enum = usage.first_i64(1).filter(|&v| v != 0);
-                    let input_tokens = usage.first_u64(2).unwrap_or(0);
-                    let output_tokens = usage.first_u64(3).unwrap_or(0);
-                    let cache_read_tokens = usage.first_u64(5).unwrap_or(0);
-                    let thinking_tokens = usage.first_u64(9).unwrap_or(0);
-                    let mut req_id = usage.first_string(7);
-                    if req_id.is_empty() {
-                        req_id = usage.first_string(11);
+            if let Some(parsed) = parse_checkpoint_metadata(&row.metadata_bytes, &row.timing) {
+                if parsed.req_id.is_empty() || !covered_request_ids.contains(&parsed.req_id) {
+                    let mut model_name = parsed
+                        .model_enum
+                        .and_then(|me| {
+                            enum_to_name
+                                .get(&me)
+                                .cloned()
+                                .or_else(|| known_model_name(me).map(str::to_string))
+                        })
+                        .unwrap_or_default();
+                    if model_name.is_empty() {
+                        model_name = resolve_preceding_model(row.idx);
                     }
-                    if req_id.is_empty() {
-                        req_id = f.first_string(35);
-                    }
-                    if (input_tokens > 0 || output_tokens > 0 || cache_read_tokens > 0)
-                        && (req_id.is_empty() || !covered_request_ids.contains(&req_id))
-                    {
-                        let end_ms = row.timing.completed_ms.or(row.timing.finished_ms);
-                        let start_ms = row.timing.created_ms.or(row.timing.started_ms);
-                        let duration_ms = match (start_ms, end_ms) {
-                            (Some(s), Some(e)) if e >= s => Some(e - s),
-                            _ => None,
-                        };
-                        let mut model_name = model_enum
-                            .and_then(|me| {
-                                enum_to_name
-                                    .get(&me)
-                                    .cloned()
-                                    .or_else(|| known_model_name(me).map(str::to_string))
-                            })
-                            .unwrap_or_default();
-                        if model_name.is_empty() {
-                            model_name = resolve_preceding_model(row.idx);
+                    if model_name.is_empty() {
+                        if let Some(me) = parsed.model_enum {
+                            model_name = format!("model-{me}");
                         }
-                        if model_name.is_empty() {
-                            if let Some(me) = model_enum {
-                                model_name = format!("model-{me}");
-                            }
-                        }
-                        checkpoint_requests.push(CheckpointRequest {
-                            step_index: row.idx,
-                            model_name,
-                            request_id: req_id,
-                            timestamp_ms: start_ms.or(end_ms),
-                            duration_ms,
-                            input_tokens,
-                            cache_read_tokens,
-                            output_tokens,
-                            thinking_tokens,
-                            is_compaction,
-                        });
                     }
+                    checkpoint_requests.push(CheckpointRequest {
+                        step_index: row.idx,
+                        model_name,
+                        request_id: parsed.req_id,
+                        timestamp_ms: parsed.timestamp_ms,
+                        duration_ms: parsed.duration_ms,
+                        input_tokens: parsed.input_tokens,
+                        cache_read_tokens: parsed.cache_read_tokens,
+                        output_tokens: parsed.output_tokens,
+                        thinking_tokens: parsed.thinking_tokens,
+                        is_compaction,
+                    });
                 }
             }
         }
@@ -1256,101 +1332,105 @@ pub fn session_watch_paths(app_data_dir: &Path, conversation_id: &str) -> [PathB
     ]
 }
 
-pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> SessionTelemetry {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+const MAX_CACHED_SESSIONS: usize = 4;
+const GEN_LOOKBACK_ROWS: i64 = 1;
+const CHECKPOINT_LOOKBACK_STEPS: i64 = 32;
+const MAX_TAIL_GENS: usize = 32;
 
-    if !is_valid_conversation_id(conversation_id) {
-        return SessionTelemetry {
-            ok: false,
-            conversation_id: conversation_id.to_string(),
-            updated_at_ms: now_ms,
-            context: None,
-            speed: SessionSpeedStats {
-                latest_tps: None,
-                avg_tps: None,
-                latest_ttft_ms: None,
-                avg_ttft_ms: None,
-                cache_hit_percent: None,
-                total_input_tokens: 0,
-                new_input_tokens: 0,
-                cache_read_tokens: 0,
-                output_tokens: 0,
-                thinking_tokens: 0,
-                estimated_cost_usd: None,
-                request_count: 0,
-            },
-            turns: Vec::new(),
-        };
+fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    Some((modified, meta.len()))
+}
+
+#[derive(Debug, Clone)]
+struct CachedTurn {
+    summary: SessionTurnSummary,
+    start_ms: Option<f64>,
+    start_checked: bool,
+    duration_finalized: bool,
+    duration_checked: bool,
+}
+
+#[derive(Debug, Clone)]
+struct TailGen {
+    gen: DecodedGeneration,
+    data_len: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct GenAccumulator {
+    total_new_in: u64,
+    total_cache: u64,
+    total_out: u64,
+    total_thinking: u64,
+    sum_cost: f64,
+    any_priced: bool,
+    sum_out_timed: u64,
+    sum_dur_timed: f64,
+    latest_tps: Option<f64>,
+    ttft_sum: f64,
+    ttft_cnt: usize,
+    latest_ttft_ms: Option<f64>,
+    request_count: usize,
+    known_exec: Option<i64>,
+    has_orchestrator: bool,
+    orch_map: HashMap<String, OrchestratorModelInfo>,
+    orch_order: Vec<String>,
+    last_orch_key: String,
+    latest_gen: Option<DecodedGeneration>,
+    enum_to_name: HashMap<i64, String>,
+    first_resolved_model: String,
+    last_resolved_model: String,
+}
+
+impl GenAccumulator {
+    fn resolve_role(&self, g: &DecodedGeneration) -> String {
+        if !g.role.is_empty() {
+            g.role.clone()
+        } else if let (Some(exec), Some(me)) = (self.known_exec, g.model_enum) {
+            if me == exec {
+                "execution".to_string()
+            } else {
+                "planner".to_string()
+            }
+        } else {
+            String::new()
+        }
     }
 
-    let db_path = app_data_dir
-        .join("conversations")
-        .join(format!("{conversation_id}.db"));
-    let db = read_conversation_db(&db_path);
-
-    let transcript_path = app_data_dir
-        .join("brain")
-        .join(conversation_id)
-        .join(".system_generated")
-        .join("logs")
-        .join("transcript.jsonl");
-    let mut turns = parse_transcript_turns(&transcript_path, db.as_ref());
-
-    let mut latest_gen: Option<&DecodedGeneration> = None;
-    let mut total_new_in = 0u64;
-    let mut total_cache = 0u64;
-    let mut total_out = 0u64;
-    let mut total_thinking = 0u64;
-    let mut sum_cost = 0.0f64;
-    let mut any_priced = false;
-    let mut sum_out_timed = 0u64;
-    let mut sum_dur_timed = 0.0f64;
-    let mut latest_tps: Option<f64> = None;
-    let mut ttft_sum = 0.0f64;
-    let mut ttft_cnt = 0usize;
-    let mut latest_ttft_ms: Option<f64> = None;
-    let mut request_count = 0usize;
-
-    let mut orch_map: HashMap<String, OrchestratorModelInfo> = HashMap::new();
-    let mut orch_order: Vec<String> = Vec::new();
-    let mut last_orch_key = String::new();
-    let mut has_orchestrator = false;
-
-    if let Some(ref d) = db {
-        let known_exec = d.generations.iter().find_map(|g| g.execution_model_enum);
-        has_orchestrator = known_exec.is_some()
-            || d.generations.iter().any(|g| {
-                g.role == "execution"
-                    || g.role == "planner"
-                    || g.model_name.to_ascii_lowercase().contains("orchestrator")
-            });
-
-        for g in &d.generations {
-            if g.model_name.is_empty() && g.output_tokens == 0 && g.provider_input_tokens.is_none()
-            {
-                continue;
+    fn fold_generation(&mut self, g: &DecodedGeneration, turns: &mut [CachedTurn]) {
+        if let Some(me) = g.model_enum {
+            if !g.model_name.is_empty() {
+                self.enum_to_name.insert(me, g.model_name.clone());
             }
-            request_count += 1;
-            total_new_in += g.input_tokens;
-            total_cache += g.cache_read_tokens;
-            total_out += g.output_tokens;
-            total_thinking += g.thinking_tokens;
+        }
+        let resolved_model = if !g.model_name.is_empty() {
+            g.model_name.clone()
+        } else if let Some(me) = g.model_enum {
+            self.enum_to_name
+                .get(&me)
+                .cloned()
+                .or_else(|| known_model_name(me).map(str::to_string))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if !resolved_model.is_empty() {
+            if self.first_resolved_model.is_empty() {
+                self.first_resolved_model = resolved_model.clone();
+            }
+            self.last_resolved_model = resolved_model;
+        }
 
-            let role = if !g.role.is_empty() {
-                g.role.clone()
-            } else if let (Some(exec), Some(me)) = (known_exec, g.model_enum) {
-                if me == exec {
-                    "execution".to_string()
-                } else {
-                    "planner".to_string()
-                }
-            } else {
-                String::new()
-            };
+        if !g.model_name.is_empty() || g.output_tokens > 0 || g.provider_input_tokens.is_some() {
+            self.request_count += 1;
+            self.total_new_in += g.input_tokens;
+            self.total_cache += g.cache_read_tokens;
+            self.total_out += g.output_tokens;
+            self.total_thinking += g.thinking_tokens;
 
+            let role = self.resolve_role(g);
             if let Some(c) = estimate_cost(
                 &g.model_name,
                 &role,
@@ -1358,28 +1438,28 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                 g.cache_read_tokens,
                 g.output_tokens,
             ) {
-                sum_cost += c;
-                any_priced = true;
+                self.sum_cost += c;
+                self.any_priced = true;
             }
 
             if g.output_tokens > 0 {
                 let speed = resolve_request_speed(g.output_tokens, g.ttft_ms, g.streaming_ms, None);
                 if let Some(t) = speed.tps {
-                    latest_tps = Some(t);
+                    self.latest_tps = Some(t);
                 }
                 if let Some(dur) = speed.tps_duration_ms.filter(|&v| v > 0.0) {
-                    sum_out_timed += g.output_tokens;
-                    sum_dur_timed += dur;
+                    self.sum_out_timed += g.output_tokens;
+                    self.sum_dur_timed += dur;
                 }
             }
             if let Some(ttft) = g.ttft_ms.filter(|&v| v > 0.0) {
-                latest_ttft_ms = Some(ttft);
-                ttft_sum += ttft;
-                ttft_cnt += 1;
+                self.latest_ttft_ms = Some(ttft);
+                self.ttft_sum += ttft;
+                self.ttft_cnt += 1;
             }
 
             if g.context.is_some() || g.provider_input_tokens.is_some() {
-                latest_gen = Some(g);
+                self.latest_gen = Some(g.clone());
             }
 
             let used = g
@@ -1393,21 +1473,21 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                     .as_ref()
                     .map(|c| c.max_tokens)
                     .filter(|&m| m >= used);
-                let eff_role = if has_orchestrator {
+                let eff_role = if self.has_orchestrator {
                     if role.is_empty() {
                         "planner".to_string()
                     } else {
-                        role.clone()
+                        role
                     }
                 } else {
                     String::new()
                 };
                 let short = short_model_name(&g.model_name);
                 let key = format!("{eff_role}:{}", short.to_ascii_lowercase());
-                if !orch_map.contains_key(&key) {
-                    orch_order.push(key.clone());
+                if !self.orch_map.contains_key(&key) {
+                    self.orch_order.push(key.clone());
                 }
-                let prev = orch_map.get(&key);
+                let prev = self.orch_map.get(&key);
                 let mut comp = prev.map(|p| p.compactions).unwrap_or(0);
                 if let Some(p) = prev {
                     if p.used_tokens > 0
@@ -1421,7 +1501,7 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                 let used_pct = resolved_max
                     .filter(|&m| m > 0)
                     .map(|m| round1(used as f64 / m as f64 * 100.0));
-                orch_map.insert(
+                self.orch_map.insert(
                     key.clone(),
                     OrchestratorModelInfo {
                         role: eff_role,
@@ -1434,27 +1514,17 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                         is_current: false,
                     },
                 );
-                last_orch_key = key;
+                self.last_orch_key = key;
             }
         }
 
-        // Attach generation stats to transcript turns.
-        for g in &d.generations {
-            let Some(min_si) = g.step_indices.iter().copied().min() else {
-                continue;
-            };
+        if let Some(min_si) = g.step_indices.iter().copied().min() {
             let turn_idx = turns
                 .iter()
-                .position(|t| min_si >= t.step_index_start && min_si <= t.step_index_end)
-                .or_else(|| turns.iter().rposition(|t| t.step_index_start <= min_si));
-            if let Some(turn) = turn_idx.map(|i| &mut turns[i]) {
-                let role = if !g.role.is_empty() {
-                    g.role.as_str()
-                } else if let (Some(exec), Some(me)) = (known_exec, g.model_enum) {
-                    if me == exec { "execution" } else { "planner" }
-                } else {
-                    ""
-                };
+                .position(|t| min_si >= t.summary.step_index_start && min_si <= t.summary.step_index_end)
+                .or_else(|| turns.iter().rposition(|t| t.summary.step_index_start <= min_si));
+            if let Some(turn) = turn_idx.map(|i| &mut turns[i].summary) {
+                let role = self.resolve_role(g);
                 if !g.model_name.is_empty() {
                     turn.model = short_model_name(&g.model_name);
                 }
@@ -1471,7 +1541,7 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                 }
                 if let Some(c) = estimate_cost(
                     &g.model_name,
-                    role,
+                    &role,
                     g.input_tokens,
                     g.cache_read_tokens,
                     g.output_tokens,
@@ -1480,214 +1550,1030 @@ pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> Se
                 }
             }
         }
-
-        for cp in &d.checkpoint_requests {
-            if let Some(c) = estimate_cost(
-                &cp.model_name,
-                if cp.is_compaction {
-                    "compaction"
-                } else {
-                    "checkpoint"
-                },
-                cp.input_tokens,
-                cp.cache_read_tokens,
-                cp.output_tokens,
-            ) {
-                sum_cost += c;
-                any_priced = true;
-            }
-        }
-    }
-
-    let detected_comp: u64 = orch_map.values().map(|m| m.compactions).sum();
-    let db_comp = db
-        .as_ref()
-        .map(|d| d.checkpoint_steps.len() as u64)
-        .unwrap_or(0);
-    let compactions = db_comp.max(detected_comp);
-
-    let mut orchestrator_models: Vec<OrchestratorModelInfo> = orch_order
-        .into_iter()
-        .filter_map(|k| {
-            let mut info = orch_map.remove(&k)?;
-            info.is_current = k == last_orch_key;
-            Some(info)
-        })
-        .collect();
-    if orchestrator_models.len() == 1 && compactions > orchestrator_models[0].compactions {
-        orchestrator_models[0].compactions = compactions;
-    }
-
-    let context = latest_gen.map(|g| {
-        let reported_max = g
-            .context
-            .as_ref()
-            .map(|c| c.max_tokens)
-            .filter(|&m| m > 0);
-        let actual_used = g
-            .provider_input_tokens
-            .filter(|&v| v > 0)
-            .or_else(|| g.context.as_ref().map(|c| c.used_tokens))
-            .unwrap_or(0);
-        let mut used_tokens = actual_used;
-        let mut categories = g
-            .context
-            .as_ref()
-            .map(|c| c.categories.clone())
-            .unwrap_or_default();
-
-        // Check post-compact pending estimate if latest compaction checkpoint happened after last generation.
-        if let Some((cp_step, cp_tokens)) = db.as_ref().and_then(|d| d.latest_checkpoint) {
-            let gen_max_step = g.step_indices.iter().copied().max().unwrap_or(-1);
-            if gen_max_step >= 0 && cp_step > gen_max_step && actual_used > 0 {
-                let summary_est = if cp_tokens > 0 {
-                    cp_tokens
-                } else {
-                    ((actual_used as f64 * 0.12).round() as u64).min(12_000)
-                };
-                let non_msg: Vec<ContextCategory> = categories
-                    .iter()
-                    .filter(|c| {
-                        let l = c.label.to_ascii_lowercase();
-                        l != "messages" && l != "chat messages"
-                    })
-                    .cloned()
-                    .collect();
-                let fixed_tok: u64 = if !non_msg.is_empty() {
-                    non_msg.iter().map(|c| c.tokens).sum()
-                } else {
-                    ((actual_used as f64 * 0.12).round() as u64).min(18_000)
-                };
-                let est_total = fixed_tok + summary_est;
-                if est_total < actual_used {
-                    used_tokens = est_total;
-                    if !non_msg.is_empty() {
-                        categories = non_msg;
-                        categories.push(ContextCategory {
-                            key: "messages-compacted".to_string(),
-                            label: "Chat Messages".to_string(),
-                            tokens: summary_est,
-                            percent: None,
-                            tone: "active",
-                        });
-                    } else {
-                        categories.clear();
-                    }
-                }
-            }
-        }
-
-        let max_tokens = reported_max.filter(|&m| used_tokens <= m);
-        let cat_sum: u64 = categories.iter().map(|c| c.tokens).sum();
-        if cat_sum > 0 {
-            for cat in &mut categories {
-                cat.tokens = ((used_tokens as f64) * (cat.tokens as f64) / (cat_sum as f64))
-                    .round() as u64;
-                cat.percent = max_tokens.map(|m| round1(cat.tokens as f64 / m as f64 * 100.0));
-            }
-        } else if used_tokens > 0 {
-            categories.push(ContextCategory {
-                key: "input".to_string(),
-                label: "Input Context".to_string(),
-                tokens: used_tokens,
-                percent: max_tokens.map(|m| round1(used_tokens as f64 / m as f64 * 100.0)),
-                tone: "active",
-            });
-        }
-        if let Some(m) = max_tokens {
-            let free = m.saturating_sub(used_tokens);
-            categories.push(ContextCategory {
-                key: "free".to_string(),
-                label: "Free Space".to_string(),
-                tokens: free,
-                percent: Some(round1(free as f64 / m as f64 * 100.0)),
-                tone: "free",
-            });
-        }
-
-        SessionContextSnapshot {
-            used_tokens,
-            max_tokens,
-            used_percent: max_tokens.map(|m| round1(used_tokens as f64 / m as f64 * 100.0)),
-            categories,
-            compactions,
-            has_orchestrator,
-            orchestrator_models,
-        }
-    });
-
-    let total_in = total_new_in + total_cache;
-    let cache_hit_percent = if total_in > 0 {
-        Some(round1(total_cache as f64 / total_in as f64 * 100.0))
-    } else {
-        None
-    };
-    let avg_tps = if sum_dur_timed > 0.0 && sum_out_timed > 0 {
-        Some(round1(sum_out_timed as f64 * 1000.0 / sum_dur_timed))
-    } else {
-        None
-    };
-    let avg_ttft_ms = if ttft_cnt > 0 {
-        Some((ttft_sum / ttft_cnt as f64).round())
-    } else {
-        None
-    };
-
-    SessionTelemetry {
-        ok: db.is_some() || !turns.is_empty(),
-        conversation_id: conversation_id.to_string(),
-        updated_at_ms: now_ms,
-        context,
-        speed: SessionSpeedStats {
-            latest_tps,
-            avg_tps,
-            latest_ttft_ms: latest_ttft_ms.map(|v| v.round()),
-            avg_ttft_ms,
-            cache_hit_percent,
-            total_input_tokens: total_in,
-            new_input_tokens: total_new_in,
-            cache_read_tokens: total_cache,
-            output_tokens: total_out,
-            thinking_tokens: total_thinking,
-            estimated_cost_usd: if any_priced { Some(sum_cost) } else { None },
-            request_count,
-        },
-        turns,
     }
 }
 
-fn parse_transcript_turns(
-    transcript_path: &Path,
-    db: Option<&ConversationDb>,
-) -> Vec<SessionTurnSummary> {
-    let Ok(file) = File::open(transcript_path) else {
-        return Vec::new();
-    };
-    let reader = BufReader::new(file);
-    let mut turns: Vec<SessionTurnSummary> = Vec::new();
+#[derive(Debug, Clone)]
+struct CheckpointEval {
+    idx: i64,
+    status: Option<i64>,
+    meta_len: usize,
+    is_compaction: bool,
+    completed_tokens: Option<u64>,
+    meta: Option<ParsedCheckpointMeta>,
+}
 
-    for line in reader.lines().map_while(std::result::Result::ok) {
-        if line.trim().is_empty() {
-            continue;
+enum TranscriptUpdate {
+    Updated(bool),
+    Reset,
+}
+
+#[derive(Default)]
+struct CachedSession {
+    last_access: u64,
+    db_loaded: bool,
+    db_exists: bool,
+    steps_cols: Option<(bool, bool, bool)>,
+    db_stamp: Option<(SystemTime, u64)>,
+    wal_stamp: Option<(SystemTime, u64)>,
+    transcript_stamp: Option<(SystemTime, u64)>,
+    transcript_offset: u64,
+    last_max_gen: Option<i64>,
+    last_max_step: Option<i64>,
+    turns_were_empty_on_promote: bool,
+    committed_gen_acc: GenAccumulator,
+    tail_gens: BTreeMap<i64, TailGen>,
+    committed_turns: Vec<CachedTurn>,
+    committed_checkpoint_count: u64,
+    committed_latest_checkpoint: Option<(i64, u64)>,
+    committed_checkpoint_cost: f64,
+    committed_checkpoint_priced: bool,
+    tail_checkpoints: BTreeMap<i64, CheckpointEval>,
+    recent_covered_steps: HashSet<i64>,
+    recent_covered_req_ids: VecDeque<(i64, String)>,
+    cached_telemetry: Option<SessionTelemetry>,
+    cached_json: Option<String>,
+}
+
+impl CachedSession {
+    fn reset_all(&mut self) {
+        let keep_access = self.last_access;
+        *self = Self::default();
+        self.last_access = keep_access;
+    }
+
+    fn update_transcript(&mut self, transcript_path: &Path) -> TranscriptUpdate {
+        let cur_stamp = file_stamp(transcript_path);
+        if cur_stamp == self.transcript_stamp {
+            return TranscriptUpdate::Updated(false);
         }
-        let Ok(step) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Some(stamp) = cur_stamp else {
+            let had_turns = !self.committed_turns.is_empty() || self.transcript_offset > 0;
+            self.transcript_stamp = None;
+            self.transcript_offset = 0;
+            self.committed_turns.clear();
+            return TranscriptUpdate::Updated(had_turns);
         };
-        let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
-        let step_index = step.get("step_index").and_then(Value::as_i64).unwrap_or(-1);
+        let Ok(mut file) = File::open(transcript_path) else {
+            return TranscriptUpdate::Updated(false);
+        };
+        let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if file_len < self.transcript_offset {
+            return TranscriptUpdate::Reset;
+        }
+        if file.seek(SeekFrom::Start(self.transcript_offset)).is_err() {
+            return TranscriptUpdate::Reset;
+        }
 
-        if step_type == "USER_INPUT" {
-            let content = step.get("content").and_then(Value::as_str).unwrap_or("");
-            if content.starts_with("Error: The stream was interrupted") {
-                continue;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        let mut read_any = false;
+        loop {
+            line.clear();
+            let Ok(bytes_read) = reader.read_line(&mut line) else {
+                break;
+            };
+            if bytes_read == 0 {
+                break;
             }
-            if let Some(prev) = turns.last_mut() {
-                if prev.status == "running" {
-                    prev.status = "stopped";
+            let ends_nl = line.ends_with('\n');
+            if line.trim().is_empty() {
+                if ends_nl {
+                    self.transcript_offset += bytes_read as u64;
+                    continue;
+                }
+                break;
+            }
+            let Ok(step) = serde_json::from_str::<Value>(&line) else {
+                if !ends_nl {
+                    break;
+                }
+                self.transcript_offset += bytes_read as u64;
+                continue;
+            };
+            self.transcript_offset += bytes_read as u64;
+            read_any = true;
+            apply_transcript_step(&mut self.committed_turns, &step);
+        }
+
+        self.transcript_stamp = Some(stamp);
+        TranscriptUpdate::Updated(read_any)
+    }
+
+    fn checkpoint_cost(
+        cp: &CheckpointEval,
+        gen_acc: &GenAccumulator,
+        recent_covered_steps: &HashSet<i64>,
+        recent_covered_req_ids: &VecDeque<(i64, String)>,
+        tail_gens: &BTreeMap<i64, TailGen>,
+    ) -> Option<f64> {
+        if recent_covered_steps.contains(&cp.idx)
+            || tail_gens
+                .values()
+                .any(|tg| tg.gen.step_indices.contains(&cp.idx))
+        {
+            return None;
+        }
+        let parsed = cp.meta.as_ref()?;
+        if !parsed.req_id.is_empty()
+            && (recent_covered_req_ids.iter().any(|(_, id)| id == &parsed.req_id)
+                || tail_gens.values().any(|tg| tg.gen.request_id == parsed.req_id))
+        {
+            return None;
+        }
+        let mut model_name = parsed
+            .model_enum
+            .and_then(|me| {
+                gen_acc
+                    .enum_to_name
+                    .get(&me)
+                    .cloned()
+                    .or_else(|| known_model_name(me).map(str::to_string))
+            })
+            .unwrap_or_default();
+        if model_name.is_empty() {
+            if !gen_acc.last_resolved_model.is_empty() {
+                model_name = gen_acc.last_resolved_model.clone();
+            } else if !gen_acc.first_resolved_model.is_empty() {
+                model_name = gen_acc.first_resolved_model.clone();
+            } else if let Some(me) = parsed.model_enum {
+                model_name = format!("model-{me}");
+            }
+        }
+        let role = if cp.is_compaction {
+            "compaction"
+        } else {
+            "checkpoint"
+        };
+        estimate_cost(
+            &model_name,
+            role,
+            parsed.input_tokens,
+            parsed.cache_read_tokens,
+            parsed.output_tokens,
+        )
+    }
+
+    fn record_gen_coverage(&mut self, g: &DecodedGeneration) {
+        let max_step = g.step_indices.iter().copied().max().unwrap_or(-1);
+        for &si in &g.step_indices {
+            self.recent_covered_steps.insert(si);
+        }
+        if !g.request_id.is_empty() {
+            self.recent_covered_req_ids.push_back((max_step, g.request_id.clone()));
+        }
+    }
+
+    fn prune_coverage(&mut self, cp_commit_cutoff: Option<i64>) {
+        if let Some(cutoff) = cp_commit_cutoff {
+            let min_keep = cutoff.saturating_sub(128);
+            self.recent_covered_steps.retain(|&s| s >= min_keep);
+            while let Some((max_step, _)) = self.recent_covered_req_ids.front() {
+                if *max_step < min_keep && self.recent_covered_req_ids.len() > 64 {
+                    self.recent_covered_req_ids.pop_front();
+                } else {
+                    break;
                 }
             }
-            let num = turns.len() + 1;
-            turns.push(SessionTurnSummary {
+        }
+    }
+
+    fn update_db(&mut self, db_path: &Path, transcript_path: &Path) -> bool {
+        let cur_db_stamp = file_stamp(db_path);
+        let mut wal_os = db_path.as_os_str().to_os_string();
+        wal_os.push("-wal");
+        let cur_wal_stamp = file_stamp(Path::new(&wal_os));
+
+        let db_changed = !self.db_loaded
+            || cur_db_stamp != self.db_stamp
+            || cur_wal_stamp != self.wal_stamp;
+        let has_unchecked_turn = self
+            .committed_turns
+            .iter()
+            .any(|t| !t.duration_finalized && !t.duration_checked);
+
+        if !db_changed && !has_unchecked_turn {
+            return false;
+        }
+
+        if cur_db_stamp.is_none() {
+            self.db_loaded = true;
+            self.db_exists = false;
+            self.db_stamp = None;
+            self.wal_stamp = cur_wal_stamp;
+            self.last_max_gen = None;
+            self.last_max_step = None;
+            self.committed_gen_acc = GenAccumulator::default();
+            self.tail_gens.clear();
+            self.committed_checkpoint_count = 0;
+            self.committed_latest_checkpoint = None;
+            self.committed_checkpoint_cost = 0.0;
+            self.committed_checkpoint_priced = false;
+            self.tail_checkpoints.clear();
+            self.recent_covered_steps.clear();
+            self.recent_covered_req_ids.clear();
+            return true;
+        }
+
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
+            return false;
+        };
+        let _ = conn.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=500;");
+
+        if !db_changed && has_unchecked_turn {
+            self.fill_turn_durations(&conn, false);
+            return true;
+        }
+
+        let cur_max_gen: Option<i64> = conn
+            .query_row("SELECT MAX(idx) FROM gen_metadata", [], |r| r.get(0))
+            .ok()
+            .flatten();
+        let cur_max_step: Option<i64> = conn
+            .query_row("SELECT MAX(idx) FROM steps", [], |r| r.get(0))
+            .ok()
+            .flatten();
+
+        let reverted = self.db_loaded
+            && self.db_exists
+            && (match (self.last_max_gen, cur_max_gen) {
+                (Some(prev), Some(cur)) => cur < prev,
+                (Some(_), None) => true,
+                _ => false,
+            } || match (self.last_max_step, cur_max_step) {
+                (Some(prev), Some(cur)) => cur < prev,
+                (Some(_), None) => true,
+                _ => false,
+            });
+
+        if reverted {
+            self.reset_all();
+            let _ = self.update_transcript(transcript_path);
+        }
+
+        let mut need_full_load = !self.db_loaded || !self.db_exists;
+        if !need_full_load
+            && self.turns_were_empty_on_promote
+            && !self.committed_turns.is_empty()
+        {
+            self.reset_all();
+            let _ = self.update_transcript(transcript_path);
+            need_full_load = true;
+        }
+
+        let loaded_gens = self.fetch_gens(&conn, need_full_load, cur_max_gen);
+        if !need_full_load {
+            let flipped_exec = self.committed_gen_acc.request_count > 0
+                && self.committed_gen_acc.known_exec.is_none()
+                && loaded_gens
+                    .iter()
+                    .any(|tg| tg.gen.execution_model_enum.is_some());
+            let flipped_orch = self.committed_gen_acc.request_count > 0
+                && !self.committed_gen_acc.has_orchestrator
+                && loaded_gens.iter().any(|tg| {
+                    let g = &tg.gen;
+                    g.execution_model_enum.is_some()
+                        || g.role == "execution"
+                        || g.role == "planner"
+                        || g.model_name.to_ascii_lowercase().contains("orchestrator")
+                });
+            if flipped_exec || flipped_orch {
+                self.reset_all();
+                let _ = self.update_transcript(transcript_path);
+                let all_gens = self.fetch_gens(&conn, true, cur_max_gen);
+                self.apply_initial_db_load(&conn, all_gens, cur_max_gen, cur_max_step);
+                self.fill_turn_durations(&conn, true);
+                self.db_stamp = cur_db_stamp;
+                self.wal_stamp = cur_wal_stamp;
+                return true;
+            }
+        }
+
+        if need_full_load {
+            self.apply_initial_db_load(&conn, loaded_gens, cur_max_gen, cur_max_step);
+        } else {
+            for tg in loaded_gens {
+                if self.committed_gen_acc.known_exec.is_none() {
+                    self.committed_gen_acc.known_exec = tg.gen.execution_model_enum;
+                }
+                if !self.committed_gen_acc.has_orchestrator
+                    && (self.committed_gen_acc.known_exec.is_some()
+                        || tg.gen.role == "execution"
+                        || tg.gen.role == "planner"
+                        || tg.gen.model_name.to_ascii_lowercase().contains("orchestrator"))
+                {
+                    self.committed_gen_acc.has_orchestrator = true;
+                }
+                self.tail_gens.insert(tg.gen.index, tg);
+            }
+            self.fetch_checkpoints(&conn, false);
+            self.promote_tail(cur_max_gen, cur_max_step);
+            self.last_max_gen = cur_max_gen;
+            self.last_max_step = cur_max_step;
+        }
+
+        self.fill_turn_durations(&conn, true);
+        self.db_stamp = cur_db_stamp;
+        self.wal_stamp = cur_wal_stamp;
+        true
+    }
+
+    fn fetch_gens(
+        &self,
+        conn: &Connection,
+        full: bool,
+        cur_max_gen: Option<i64>,
+    ) -> Vec<TailGen> {
+        let mut out = Vec::new();
+        if !full {
+            if let Some(prev_max) = self.last_max_gen {
+                let min_idx = prev_max.saturating_sub(GEN_LOOKBACK_ROWS);
+                let mut to_fetch = Vec::new();
+                if let Ok(mut len_stmt) = conn.prepare(
+                    "SELECT idx, length(data) FROM gen_metadata WHERE idx >= ?1 ORDER BY idx",
+                ) {
+                    if let Ok(rows) = len_stmt.query_map([min_idx], |row| {
+                        let idx: i64 = row.get(0)?;
+                        let len: i64 = row.get::<_, Option<i64>>(1)?.unwrap_or(0);
+                        Ok((idx, len.max(0) as usize))
+                    }) {
+                        for (idx, cur_len) in rows.flatten() {
+                            let need = match self.tail_gens.get(&idx) {
+                                None => true,
+                                Some(existing) => {
+                                    existing.data_len != cur_len
+                                        || (Some(idx) == cur_max_gen
+                                            && existing.gen.output_tokens == 0)
+                                }
+                            };
+                            if need {
+                                to_fetch.push(idx);
+                            }
+                        }
+                    }
+                }
+                if to_fetch.is_empty() {
+                    return out;
+                }
+                if let Ok(mut data_stmt) =
+                    conn.prepare("SELECT data FROM gen_metadata WHERE idx = ?1")
+                {
+                    for idx in to_fetch {
+                        if let Ok(data) = data_stmt.query_row([idx], |r| r.get::<_, Vec<u8>>(0)) {
+                            let data_len = data.len();
+                            if let Some(gen) = decode_generation(idx, &data) {
+                                out.push(TailGen { gen, data_len });
+                            }
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+
+        let Ok(mut stmt) = conn.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx") else {
+            return out;
+        };
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        }) {
+            for (idx, data) in rows.flatten() {
+                let data_len = data.len();
+                if let Some(gen) = decode_generation(idx, &data) {
+                    out.push(TailGen { gen, data_len });
+                }
+            }
+        }
+        out
+    }
+
+    fn fetch_checkpoints(&mut self, conn: &Connection, full: bool) {
+        let (has_step_type, has_status, has_payload) = match self.steps_cols {
+            Some(cols) => cols,
+            None => {
+                let cols = read_steps_table_cols(conn);
+                self.steps_cols = Some(cols);
+                cols
+            }
+        };
+        if !has_step_type {
+            return;
+        }
+
+        if !full {
+            let min_step = self
+                .last_max_step
+                .unwrap_or(0)
+                .saturating_sub(CHECKPOINT_LOOKBACK_STEPS);
+            let len_sql = if has_status {
+                "SELECT idx, status, length(metadata) FROM steps WHERE step_type = 23 AND idx >= ?1 ORDER BY idx"
+            } else {
+                "SELECT idx, NULL as status, length(metadata) FROM steps WHERE step_type = 23 AND idx >= ?1 ORDER BY idx"
+            };
+            let mut to_fetch: Vec<(i64, Option<i64>)> = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(len_sql) {
+                if let Ok(rows) = stmt.query_map([min_step], |row| {
+                    let idx: i64 = row.get(0)?;
+                    let status: Option<i64> = row.get(1)?;
+                    let len: i64 = row.get::<_, Option<i64>>(2)?.unwrap_or(0);
+                    Ok((idx, status, len.max(0) as usize))
+                }) {
+                    for (idx, status, meta_len) in rows.flatten() {
+                        let unchanged = self
+                            .tail_checkpoints
+                            .get(&idx)
+                            .is_some_and(|ex| ex.status == status && ex.meta_len == meta_len);
+                        if !unchanged {
+                            to_fetch.push((idx, status));
+                        }
+                    }
+                }
+            }
+            if to_fetch.is_empty() {
+                return;
+            }
+            let Ok(mut meta_stmt) = conn.prepare("SELECT metadata FROM steps WHERE idx = ?1")
+            else {
+                return;
+            };
+            let mut payload_stmt = if has_payload {
+                conn.prepare("SELECT step_payload FROM steps WHERE idx = ?1")
+                    .ok()
+            } else {
+                None
+            };
+            for (idx, status) in to_fetch {
+                let metadata_bytes = meta_stmt
+                    .query_row([idx], |r| r.get::<_, Option<Vec<u8>>>(0))
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let meta_len = metadata_bytes.len();
+                let timing = parse_step_timing(&metadata_bytes);
+                let step_payload: Option<Vec<u8>> = payload_stmt
+                    .as_mut()
+                    .and_then(|s| s.query_row([idx], |r| r.get(0)).ok());
+                let (is_compaction, summary_tokens) = classify_checkpoint(
+                    step_payload.as_deref(),
+                    status,
+                    has_status,
+                    has_payload,
+                );
+                let completed_tokens = if is_compaction && (!has_status || status == Some(3)) {
+                    Some(summary_tokens)
+                } else {
+                    None
+                };
+                let meta = parse_checkpoint_metadata(&metadata_bytes, &timing);
+                self.tail_checkpoints.insert(
+                    idx,
+                    CheckpointEval {
+                        idx,
+                        status,
+                        meta_len,
+                        is_compaction,
+                        completed_tokens,
+                        meta,
+                    },
+                );
+            }
+            return;
+        }
+
+        let sql = if has_status {
+            "SELECT idx, status, metadata FROM steps WHERE step_type = 23 ORDER BY idx"
+        } else {
+            "SELECT idx, NULL as status, metadata FROM steps WHERE step_type = 23 ORDER BY idx"
+        };
+        let Ok(mut stmt) = conn.prepare(sql) else {
+            return;
+        };
+        let mut payload_stmt = if has_payload {
+            conn.prepare("SELECT step_payload FROM steps WHERE idx = ?1")
+                .ok()
+        } else {
+            None
+        };
+        let mut raw_rows = Vec::new();
+        if let Ok(rows) = stmt.query_map([], |row| {
+            let meta: Option<Vec<u8>> = row.get(2)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                meta.unwrap_or_default(),
+            ))
+        }) {
+            raw_rows.extend(rows.flatten());
+        }
+        for (idx, status, metadata_bytes) in raw_rows {
+            let meta_len = metadata_bytes.len();
+            let timing = parse_step_timing(&metadata_bytes);
+            let step_payload: Option<Vec<u8>> = payload_stmt
+                .as_mut()
+                .and_then(|s| s.query_row([idx], |r| r.get(0)).ok());
+            let (is_compaction, summary_tokens) = classify_checkpoint(
+                step_payload.as_deref(),
+                status,
+                has_status,
+                has_payload,
+            );
+            let completed_tokens = if is_compaction && (!has_status || status == Some(3)) {
+                Some(summary_tokens)
+            } else {
+                None
+            };
+            let meta = parse_checkpoint_metadata(&metadata_bytes, &timing);
+            self.tail_checkpoints.insert(
+                idx,
+                CheckpointEval {
+                    idx,
+                    status,
+                    meta_len,
+                    is_compaction,
+                    completed_tokens,
+                    meta,
+                },
+            );
+        }
+    }
+
+    fn apply_initial_db_load(
+        &mut self,
+        conn: &Connection,
+        all_gens: Vec<TailGen>,
+        cur_max_gen: Option<i64>,
+        cur_max_step: Option<i64>,
+    ) {
+        self.db_loaded = true;
+        self.db_exists = true;
+        self.steps_cols = None;
+        self.committed_gen_acc = GenAccumulator::default();
+        self.tail_gens.clear();
+        self.committed_checkpoint_count = 0;
+        self.committed_latest_checkpoint = None;
+        self.committed_checkpoint_cost = 0.0;
+        self.committed_checkpoint_priced = false;
+        self.tail_checkpoints.clear();
+        self.recent_covered_steps.clear();
+        self.recent_covered_req_ids.clear();
+        self.turns_were_empty_on_promote = false;
+
+        self.committed_gen_acc.known_exec =
+            all_gens.iter().find_map(|tg| tg.gen.execution_model_enum);
+        self.committed_gen_acc.has_orchestrator = self.committed_gen_acc.known_exec.is_some()
+            || all_gens.iter().any(|tg| {
+                let g = &tg.gen;
+                g.role == "execution"
+                    || g.role == "planner"
+                    || g.model_name.to_ascii_lowercase().contains("orchestrator")
+            });
+
+        for tg in all_gens {
+            self.tail_gens.insert(tg.gen.index, tg);
+        }
+        self.fetch_checkpoints(conn, true);
+        self.promote_tail(cur_max_gen, cur_max_step);
+        self.last_max_gen = cur_max_gen;
+        self.last_max_step = cur_max_step;
+    }
+
+    fn promote_tail(&mut self, cur_max_gen: Option<i64>, cur_max_step: Option<i64>) {
+        let gen_commit_cutoff = cur_max_gen.map(|m| m - GEN_LOOKBACK_ROWS - 1);
+        let max_turn_end = self.committed_turns.last().map(|t| t.summary.step_index_end);
+
+        if let Some(cutoff) = gen_commit_cutoff {
+            loop {
+                let Some((&first_idx, first_tg)) = self.tail_gens.first_key_value() else {
+                    break;
+                };
+                if first_idx > cutoff {
+                    break;
+                }
+                let min_si = first_tg.gen.step_indices.iter().copied().min();
+                let turn_ready = match (max_turn_end, min_si) {
+                    (Some(end), Some(si)) => end >= si || self.tail_gens.len() > MAX_TAIL_GENS,
+                    (None, _) => true,
+                    (Some(_), None) => true,
+                };
+                if !turn_ready {
+                    break;
+                }
+                let (_, tg) = self.tail_gens.pop_first().unwrap();
+                let g = tg.gen;
+                if self.committed_turns.is_empty() {
+                    self.turns_were_empty_on_promote = true;
+                }
+                self.committed_gen_acc
+                    .fold_generation(&g, &mut self.committed_turns);
+                self.record_gen_coverage(&g);
+            }
+        }
+
+        let cp_commit_cutoff = cur_max_step.map(|m| m - CHECKPOINT_LOOKBACK_STEPS - 1);
+        if let Some(cutoff) = cp_commit_cutoff {
+            while let Some((&first_idx, _)) = self.tail_checkpoints.first_key_value() {
+                if first_idx > cutoff {
+                    break;
+                }
+                let (_, cp) = self.tail_checkpoints.pop_first().unwrap();
+                if cp.is_compaction {
+                    self.committed_checkpoint_count += 1;
+                    if let Some(tokens) = cp.completed_tokens {
+                        self.committed_latest_checkpoint = Some((cp.idx, tokens));
+                    }
+                }
+                if let Some(cost) = Self::checkpoint_cost(
+                    &cp,
+                    &self.committed_gen_acc,
+                    &self.recent_covered_steps,
+                    &self.recent_covered_req_ids,
+                    &self.tail_gens,
+                ) {
+                    self.committed_checkpoint_cost += cost;
+                    self.committed_checkpoint_priced = true;
+                }
+            }
+        }
+
+        self.prune_coverage(cp_commit_cutoff);
+    }
+
+    fn fill_turn_durations(&mut self, conn: &Connection, include_checked_unfinalized: bool) {
+        let len = self.committed_turns.len();
+        if len == 0 {
+            return;
+        }
+        let Ok(mut stmt) = conn.prepare("SELECT metadata FROM steps WHERE idx = ?1") else {
+            return;
+        };
+        for (i, turn) in self.committed_turns.iter_mut().enumerate() {
+            if turn.duration_finalized {
+                continue;
+            }
+            if !include_checked_unfinalized && turn.duration_checked {
+                continue;
+            }
+            let start_idx = turn.summary.step_index_start;
+            let end_idx = turn.summary.step_index_end;
+            if !turn.start_checked {
+                turn.start_ms = if start_idx >= 0 {
+                    lookup_step_timing(&mut stmt, start_idx).and_then(|t| t.created_ms)
+                } else {
+                    None
+                };
+                turn.start_checked = true;
+            }
+            let mut end_ms: Option<f64> = None;
+            if end_idx >= start_idx && start_idx >= 0 {
+                let lo = start_idx.max(end_idx.saturating_sub(8));
+                for si in (lo..=end_idx).rev() {
+                    if let Some(tm) = lookup_step_timing(&mut stmt, si) {
+                        if let Some(e) = tm.completed_ms.or(tm.finished_ms) {
+                            end_ms = Some(e);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let (Some(s), Some(e)) = (turn.start_ms, end_ms) {
+                if e >= s {
+                    turn.summary.duration_ms = Some((e - s).round());
+                }
+            }
+            turn.duration_checked = true;
+            if i + 1 < len && turn.summary.status != "running" {
+                turn.duration_finalized = true;
+            }
+        }
+    }
+
+    fn assemble_telemetry(&self, conversation_id: &str) -> SessionTelemetry {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+
+        let mut acc = self.committed_gen_acc.clone();
+        let mut turns = self.committed_turns.clone();
+
+        for tg in self.tail_gens.values() {
+            acc.fold_generation(&tg.gen, &mut turns);
+        }
+
+        let mut db_comp = self.committed_checkpoint_count;
+        let mut latest_cp = self.committed_latest_checkpoint;
+        let mut sum_cost = acc.sum_cost + self.committed_checkpoint_cost;
+        let mut any_priced = acc.any_priced || self.committed_checkpoint_priced;
+
+        for cp in self.tail_checkpoints.values() {
+            if cp.is_compaction {
+                db_comp += 1;
+                if let Some(tokens) = cp.completed_tokens {
+                    latest_cp = Some((cp.idx, tokens));
+                }
+            }
+            if let Some(cost) = Self::checkpoint_cost(
+                cp,
+                &acc,
+                &self.recent_covered_steps,
+                &self.recent_covered_req_ids,
+                &self.tail_gens,
+            ) {
+                sum_cost += cost;
+                any_priced = true;
+            }
+        }
+
+        let detected_comp: u64 = acc.orch_map.values().map(|m| m.compactions).sum();
+        let compactions = db_comp.max(detected_comp);
+
+        let mut orchestrator_models: Vec<OrchestratorModelInfo> = acc
+            .orch_order
+            .into_iter()
+            .filter_map(|k| {
+                let mut info = acc.orch_map.remove(&k)?;
+                info.is_current = k == acc.last_orch_key;
+                Some(info)
+            })
+            .collect();
+        if orchestrator_models.len() == 1 && compactions > orchestrator_models[0].compactions {
+            orchestrator_models[0].compactions = compactions;
+        }
+
+        let context = acc.latest_gen.as_ref().map(|g| {
+            let reported_max = g
+                .context
+                .as_ref()
+                .map(|c| c.max_tokens)
+                .filter(|&m| m > 0);
+            let actual_used = g
+                .provider_input_tokens
+                .filter(|&v| v > 0)
+                .or_else(|| g.context.as_ref().map(|c| c.used_tokens))
+                .unwrap_or(0);
+            let mut used_tokens = actual_used;
+            let mut categories = g
+                .context
+                .as_ref()
+                .map(|c| c.categories.clone())
+                .unwrap_or_default();
+
+            if let Some((cp_step, cp_tokens)) = latest_cp {
+                let gen_max_step = g.step_indices.iter().copied().max().unwrap_or(-1);
+                if gen_max_step >= 0 && cp_step > gen_max_step && actual_used > 0 {
+                    let summary_est = if cp_tokens > 0 {
+                        cp_tokens
+                    } else {
+                        ((actual_used as f64 * 0.12).round() as u64).min(12_000)
+                    };
+                    let non_msg: Vec<ContextCategory> = categories
+                        .iter()
+                        .filter(|c| {
+                            let l = c.label.to_ascii_lowercase();
+                            l != "messages" && l != "chat messages"
+                        })
+                        .cloned()
+                        .collect();
+                    let fixed_tok: u64 = if !non_msg.is_empty() {
+                        non_msg.iter().map(|c| c.tokens).sum()
+                    } else {
+                        ((actual_used as f64 * 0.12).round() as u64).min(18_000)
+                    };
+                    let est_total = fixed_tok + summary_est;
+                    if est_total < actual_used {
+                        used_tokens = est_total;
+                        if !non_msg.is_empty() {
+                            categories = non_msg;
+                            categories.push(ContextCategory {
+                                key: "messages-compacted".to_string(),
+                                label: "Chat Messages".to_string(),
+                                tokens: summary_est,
+                                percent: None,
+                                tone: "active",
+                            });
+                        } else {
+                            categories.clear();
+                        }
+                    }
+                }
+            }
+
+            let max_tokens = reported_max.filter(|&m| used_tokens <= m);
+            let cat_sum: u64 = categories.iter().map(|c| c.tokens).sum();
+            if cat_sum > 0 {
+                for cat in &mut categories {
+                    cat.tokens = ((used_tokens as f64) * (cat.tokens as f64) / (cat_sum as f64))
+                        .round() as u64;
+                    cat.percent = max_tokens.map(|m| round1(cat.tokens as f64 / m as f64 * 100.0));
+                }
+            } else if used_tokens > 0 {
+                categories.push(ContextCategory {
+                    key: "input".to_string(),
+                    label: "Input Context".to_string(),
+                    tokens: used_tokens,
+                    percent: max_tokens.map(|m| round1(used_tokens as f64 / m as f64 * 100.0)),
+                    tone: "active",
+                });
+            }
+            if let Some(m) = max_tokens {
+                let free = m.saturating_sub(used_tokens);
+                categories.push(ContextCategory {
+                    key: "free".to_string(),
+                    label: "Free Space".to_string(),
+                    tokens: free,
+                    percent: Some(round1(free as f64 / m as f64 * 100.0)),
+                    tone: "free",
+                });
+            }
+
+            SessionContextSnapshot {
+                used_tokens,
+                max_tokens,
+                used_percent: max_tokens.map(|m| round1(used_tokens as f64 / m as f64 * 100.0)),
+                categories,
+                compactions,
+                has_orchestrator: acc.has_orchestrator,
+                orchestrator_models,
+            }
+        });
+
+        let total_in = acc.total_new_in + acc.total_cache;
+        let cache_hit_percent = if total_in > 0 {
+            Some(round1(acc.total_cache as f64 / total_in as f64 * 100.0))
+        } else {
+            None
+        };
+        let avg_tps = if acc.sum_dur_timed > 0.0 && acc.sum_out_timed > 0 {
+            Some(round1(acc.sum_out_timed as f64 * 1000.0 / acc.sum_dur_timed))
+        } else {
+            None
+        };
+        let avg_ttft_ms = if acc.ttft_cnt > 0 {
+            Some((acc.ttft_sum / acc.ttft_cnt as f64).round())
+        } else {
+            None
+        };
+
+        SessionTelemetry {
+            ok: self.db_exists || !turns.is_empty(),
+            conversation_id: conversation_id.to_string(),
+            updated_at_ms: now_ms,
+            context,
+            speed: SessionSpeedStats {
+                latest_tps: acc.latest_tps,
+                avg_tps,
+                latest_ttft_ms: acc.latest_ttft_ms.map(|v| v.round()),
+                avg_ttft_ms,
+                cache_hit_percent,
+                total_input_tokens: total_in,
+                new_input_tokens: acc.total_new_in,
+                cache_read_tokens: acc.total_cache,
+                output_tokens: acc.total_out,
+                thinking_tokens: acc.total_thinking,
+                estimated_cost_usd: if any_priced { Some(sum_cost) } else { None },
+                request_count: acc.request_count,
+            },
+            turns: turns.into_iter().map(|t| t.summary).collect(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct SessionTelemetryCache {
+    sessions: HashMap<String, CachedSession>,
+    access_seq: u64,
+}
+
+impl SessionTelemetryCache {
+    pub fn get_or_update(
+        &mut self,
+        app_data_dir: &Path,
+        conversation_id: &str,
+    ) -> (SessionTelemetry, bool) {
+        if !is_valid_conversation_id(conversation_id) {
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            return (
+                SessionTelemetry {
+                    ok: false,
+                    conversation_id: conversation_id.to_string(),
+                    updated_at_ms: now_ms,
+                    context: None,
+                    speed: SessionSpeedStats {
+                        latest_tps: None,
+                        avg_tps: None,
+                        latest_ttft_ms: None,
+                        avg_ttft_ms: None,
+                        cache_hit_percent: None,
+                        total_input_tokens: 0,
+                        new_input_tokens: 0,
+                        cache_read_tokens: 0,
+                        output_tokens: 0,
+                        thinking_tokens: 0,
+                        estimated_cost_usd: None,
+                        request_count: 0,
+                    },
+                    turns: Vec::new(),
+                },
+                false,
+            );
+        }
+
+        self.access_seq = self.access_seq.wrapping_add(1);
+        let seq = self.access_seq;
+        let [db_path, _wal_path, transcript_path] =
+            session_watch_paths(app_data_dir, conversation_id);
+
+        let entry = self
+            .sessions
+            .entry(conversation_id.to_string())
+            .or_default();
+        entry.last_access = seq;
+
+        let mut did_io = false;
+        match entry.update_transcript(&transcript_path) {
+            TranscriptUpdate::Reset => {
+                entry.reset_all();
+                let _ = entry.update_transcript(&transcript_path);
+                did_io = true;
+            }
+            TranscriptUpdate::Updated(changed) => {
+                did_io |= changed;
+            }
+        }
+
+        did_io |= entry.update_db(&db_path, &transcript_path);
+
+        if !did_io {
+            if let Some(ref cached) = entry.cached_telemetry {
+                return (cached.clone(), false);
+            }
+        }
+
+        let telemetry = entry.assemble_telemetry(conversation_id);
+        entry.cached_json = serde_json::to_string(&telemetry).ok();
+        entry.cached_telemetry = Some(telemetry.clone());
+
+        if self.sessions.len() > MAX_CACHED_SESSIONS {
+            if let Some(oldest_key) = self
+                .sessions
+                .iter()
+                .min_by_key(|(_, s)| s.last_access)
+                .map(|(k, _)| k.clone())
+            {
+                self.sessions.remove(&oldest_key);
+            }
+        }
+
+        (telemetry, did_io)
+    }
+
+    pub fn get_or_update_json(
+        &mut self,
+        app_data_dir: &Path,
+        conversation_id: &str,
+    ) -> (Option<String>, bool) {
+        let (_, did_io) = self.get_or_update(app_data_dir, conversation_id);
+        let json = self
+            .sessions
+            .get(conversation_id)
+            .and_then(|s| s.cached_json.clone());
+        (json, did_io)
+    }
+
+    pub fn retain_conversations(&mut self, keep: &HashSet<String>) {
+        if self.sessions.len() > MAX_CACHED_SESSIONS || keep.is_empty() {
+            self.sessions.retain(|k, _| keep.contains(k));
+        }
+    }
+}
+
+pub fn build_session_telemetry(app_data_dir: &Path, conversation_id: &str) -> SessionTelemetry {
+    SessionTelemetryCache::default()
+        .get_or_update(app_data_dir, conversation_id)
+        .0
+}
+
+fn apply_transcript_step(turns: &mut Vec<CachedTurn>, step: &Value) {
+    let step_type = step.get("type").and_then(Value::as_str).unwrap_or("");
+    let step_index = step.get("step_index").and_then(Value::as_i64).unwrap_or(-1);
+
+    if step_type == "USER_INPUT" {
+        let content = step.get("content").and_then(Value::as_str).unwrap_or("");
+        if content.starts_with("Error: The stream was interrupted") {
+            return;
+        }
+        if let Some(prev) = turns.last_mut() {
+            if prev.summary.status == "running" {
+                prev.summary.status = "stopped";
+            }
+        }
+        let num = turns.len() + 1;
+        turns.push(CachedTurn {
+            summary: SessionTurnSummary {
                 turn_number: num,
                 step_index_start: step_index,
                 step_index_end: step_index,
@@ -1703,80 +2589,63 @@ fn parse_transcript_turns(
                 cache_hit_percent: None,
                 cost_usd: None,
                 model: String::new(),
-            });
-            continue;
-        }
+            },
+            start_ms: None,
+            start_checked: false,
+            duration_finalized: false,
+            duration_checked: false,
+        });
+        return;
+    }
 
-        let Some(turn) = turns.last_mut() else {
-            continue;
-        };
-        if step_index >= 0 {
-            turn.step_index_end = step_index;
-        }
+    let Some(turn) = turns.last_mut() else {
+        return;
+    };
+    if step_index >= 0 && step_index != turn.summary.step_index_end {
+        turn.summary.step_index_end = step_index;
+        turn.duration_finalized = false;
+        turn.duration_checked = false;
+    }
 
-        if step_type == "PLANNER_RESPONSE" {
-            let calls = step
-                .get("tool_calls")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            for call in calls {
-                let name = call.get("name").and_then(Value::as_str).unwrap_or("tool");
-                turn.tool_count += 1;
-                if name.contains("run_command") || name.contains("command_status") {
-                    turn.commands += 1;
-                } else if name.contains("read_file")
-                    || name.contains("view_file")
-                    || name.contains("list_dir")
-                {
-                    turn.reads += 1;
-                } else if name.contains("write_file")
-                    || name.contains("edit_file")
-                    || name.contains("replace_file")
-                {
-                    turn.edits += 1;
-                } else if name.contains("search") || name.contains("find_by_name") {
-                    turn.searches += 1;
-                } else {
-                    turn.other_tools += 1;
-                }
-            }
-            let has_text = step
-                .get("content")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-            if calls.is_empty() && has_text {
-                turn.status = "complete";
+    if step_type == "PLANNER_RESPONSE" {
+        let calls = step
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for call in calls {
+            let name = call.get("name").and_then(Value::as_str).unwrap_or("tool");
+            turn.summary.tool_count += 1;
+            if name.contains("run_command") || name.contains("command_status") {
+                turn.summary.commands += 1;
+            } else if name.contains("read_file")
+                || name.contains("view_file")
+                || name.contains("list_dir")
+            {
+                turn.summary.reads += 1;
+            } else if name.contains("write_file")
+                || name.contains("edit_file")
+                || name.contains("replace_file")
+            {
+                turn.summary.edits += 1;
+            } else if name.contains("search") || name.contains("find_by_name") {
+                turn.summary.searches += 1;
             } else {
-                turn.status = "running";
-            }
-        } else if step_type == "ERROR_MESSAGE" {
-            turn.status = "error";
-        }
-    }
-
-    if let Some(d) = db {
-        for t in &mut turns {
-            let start_ms = d.times.get(&t.step_index_start).and_then(|x| x.created_ms);
-            let mut end_ms: Option<f64> = None;
-            for si in t.step_index_start..=t.step_index_end {
-                if let Some(tm) = d.times.get(&si) {
-                    if let Some(e) = tm.completed_ms.or(tm.finished_ms) {
-                        if end_ms.map(|cur| e > cur).unwrap_or(true) {
-                            end_ms = Some(e);
-                        }
-                    }
-                }
-            }
-            if let (Some(s), Some(e)) = (start_ms, end_ms) {
-                if e >= s {
-                    t.duration_ms = Some((e - s).round());
-                }
+                turn.summary.other_tools += 1;
             }
         }
+        let has_text = step
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        if calls.is_empty() && has_text {
+            turn.summary.status = "complete";
+        } else {
+            turn.summary.status = "running";
+        }
+    } else if step_type == "ERROR_MESSAGE" {
+        turn.summary.status = "error";
     }
-
-    turns
 }
 
 pub fn is_valid_conversation_id(id: &str) -> bool {
@@ -2385,6 +3254,176 @@ mod tests {
         assert!(tel.ok);
         assert_eq!(tel.speed.request_count, 2);
         assert!(tel.context.is_some());
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn incremental_session_telemetry_matches_full_scan_and_handles_updates_and_revert() {
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_root = std::env::temp_dir().join(format!("agy_inc_test_{uniq}"));
+        let conv_dir = temp_root.join("conversations");
+        let log_dir = temp_root
+            .join("brain")
+            .join("conv-inc")
+            .join(".system_generated")
+            .join("logs");
+        fs::create_dir_all(&conv_dir).unwrap();
+        fs::create_dir_all(&log_dir).unwrap();
+        let db_path = conv_dir.join("conv-inc.db");
+        let tr_path = log_dir.join("transcript.jsonl");
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let make_gen = |input: u64, cache: u64, out: u64, step_idx: u64| -> Vec<u8> {
+            let mut usage = pb_varint(2, input);
+            usage.extend_from_slice(&pb_varint(5, cache));
+            usage.extend_from_slice(&pb_varint(3, out));
+            let mut ctx = pb_varint(1, input + cache);
+            ctx.extend_from_slice(&pb_varint(4, 1_000_000));
+            let start = pb_bytes(10, &ctx);
+            let mut chat = pb_bytes(21, b"Gemini 4 Neon (Medium)");
+            chat.extend_from_slice(&pb_bytes(4, &usage));
+            chat.extend_from_slice(&pb_bytes(9, &start));
+            chat.extend_from_slice(&pb_ts(11, 1, 0));
+            chat.extend_from_slice(&pb_ts(12, 2, 0));
+            let mut gen = pb_bytes(1, &chat);
+            gen.extend_from_slice(&pb_varint(2, step_idx));
+            gen
+        };
+
+        let make_cp_payload = |summary: &str| -> Vec<u8> {
+            let cp = pb_bytes(5, summary.as_bytes());
+            pb_bytes(30, &cp)
+        };
+
+        let assert_eq_ignoring_ts = |a: &SessionTelemetry, b: &SessionTelemetry| {
+            let mut va = serde_json::to_value(a).unwrap();
+            let mut vb = serde_json::to_value(b).unwrap();
+            va.as_object_mut().unwrap().remove("updatedAtMs");
+            vb.as_object_mut().unwrap().remove("updatedAtMs");
+            assert_eq!(va, vb);
+        };
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+                 CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
+                 CREATE INDEX idx_steps_step_type ON steps(step_type);",
+            )
+            .unwrap();
+            let mut m0 = pb_ts(1, now_secs - 40, 0);
+            m0.extend_from_slice(&pb_ts(8, now_secs - 35, 0));
+            let mut m1 = pb_ts(1, now_secs - 34, 0);
+            m1.extend_from_slice(&pb_ts(8, now_secs - 30, 0));
+            conn.execute(
+                "INSERT INTO steps (idx, step_type, status, metadata) VALUES (0, 1, 3, ?1), (1, 2, 3, ?2)",
+                rusqlite::params![m0, m1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO gen_metadata (idx, data) VALUES (0, ?1), (1, ?2)",
+                rusqlite::params![make_gen(1000, 9000, 100, 0), make_gen(2000, 8000, 50, 1)],
+            )
+            .unwrap();
+        }
+        let initial_tr = "{\"type\":\"USER_INPUT\",\"step_index\":0,\"content\":\"hi\"}\n{\"type\":\"PLANNER_RESPONSE\",\"step_index\":1,\"content\":\"hello\",\"tool_calls\":[{\"name\":\"read_file\"}]}\n";
+        fs::write(&tr_path, initial_tr).unwrap();
+
+        let mut cache = SessionTelemetryCache::default();
+        let (inc1, did_io1) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io1);
+        assert_eq_ignoring_ts(&inc1, &build_session_telemetry(&temp_root, "conv-inc"));
+
+        // Unchanged files -> zero Disk I/O
+        let (inc_same, did_io_same) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(!did_io_same);
+        assert_eq_ignoring_ts(&inc_same, &inc1);
+
+        // Update last gen in-place, append new gen + steps + compaction checkpoint, plus a partial JSONL line
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            let mut m2 = pb_ts(1, now_secs - 20, 0);
+            m2.extend_from_slice(&pb_ts(8, now_secs - 15, 0));
+            let mut m3 = pb_ts(1, now_secs - 14, 0);
+            m3.extend_from_slice(&pb_ts(8, now_secs - 10, 0));
+            conn.execute(
+                "UPDATE gen_metadata SET data = ?1 WHERE idx = 1",
+                rusqlite::params![make_gen(2000, 8000, 150, 1)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (2, 1, 3, ?1, NULL), (3, 23, 3, ?2, ?3)",
+                rusqlite::params![m2, m3, make_cp_payload("Compact summary text for testing")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO gen_metadata (idx, data) VALUES (2, ?1)",
+                rusqlite::params![make_gen(3000, 12000, 200, 2)],
+            )
+            .unwrap();
+        }
+        let partial_line = "{\"type\":\"USER_INPUT\",\"step_index\":2,\"con";
+        fs::write(&tr_path, format!("{initial_tr}{partial_line}")).unwrap();
+
+        let (inc2, did_io2) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io2);
+        assert_eq!(inc2.turns.len(), 1);
+        assert_eq_ignoring_ts(&inc2, &build_session_telemetry(&temp_root, "conv-inc"));
+
+        // Finish writing the partial line with trailing newline
+        let full_tr = format!("{initial_tr}{{\"type\":\"USER_INPUT\",\"step_index\":2,\"content\":\"next\"}}\n");
+        fs::write(&tr_path, &full_tr).unwrap();
+        let (inc3, did_io3) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io3);
+        assert_eq!(inc3.turns.len(), 2);
+        assert_eq_ignoring_ts(&inc3, &build_session_telemetry(&temp_root, "conv-inc"));
+
+        // Simulate revertToIndex: delete trailing DB rows and truncate transcript.jsonl
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("DELETE FROM gen_metadata WHERE idx >= 2; DELETE FROM steps WHERE idx >= 2;")
+                .unwrap();
+        }
+        fs::write(&tr_path, initial_tr).unwrap();
+        let (inc4, did_io4) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io4);
+        assert_eq!(inc4.turns.len(), 1);
+        assert_eq!(inc4.speed.request_count, 2);
+        assert_eq_ignoring_ts(&inc4, &build_session_telemetry(&temp_root, "conv-inc"));
+
+        // Verify incomplete latest gen (output_tokens == 0) refreshes in-place even when length matches
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO gen_metadata (idx, data) VALUES (2, ?1)",
+                rusqlite::params![make_gen(3000, 12000, 0, 1)],
+            )
+            .unwrap();
+        }
+        let (inc5, did_io5) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io5);
+        assert_eq!(inc5.speed.output_tokens, 250);
+        assert_eq_ignoring_ts(&inc5, &build_session_telemetry(&temp_root, "conv-inc"));
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE gen_metadata SET data = ?1 WHERE idx = 2",
+                rusqlite::params![make_gen(3000, 12000, 90, 1)],
+            )
+            .unwrap();
+        }
+        let (inc6, did_io6) = cache.get_or_update(&temp_root, "conv-inc");
+        assert!(did_io6);
+        assert_eq!(inc6.speed.output_tokens, 340);
+        assert_eq_ignoring_ts(&inc6, &build_session_telemetry(&temp_root, "conv-inc"));
 
         let _ = fs::remove_dir_all(&temp_root);
     }

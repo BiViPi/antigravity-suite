@@ -9,7 +9,8 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const API_STATUS_PATH: &str = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
 const API_QUOTA_SUMMARY_PATH: &str =
@@ -130,6 +131,68 @@ fn user_home_dir() -> Option<PathBuf> {
         .filter(|v| !v.is_empty())
         .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
+}
+
+#[derive(Default)]
+struct HubPortsCache {
+    dir_mtimes: [Option<SystemTime>; 2],
+    live_pids: Vec<u32>,
+    ports: HashSet<u16>,
+    last_refresh: Option<Instant>,
+}
+
+static HUB_PORTS_CACHE: OnceLock<Mutex<HubPortsCache>> = OnceLock::new();
+
+pub fn discover_live_hub_ports_cached() -> HashSet<u16> {
+    let Some(home) = user_home_dir() else {
+        return HashSet::new();
+    };
+    let gemini_root = home.join(".gemini");
+    let cur_mtimes = [
+        fs::metadata(gemini_root.join(APP_DATA_DIRS[0]).join("daemon"))
+            .and_then(|m| m.modified())
+            .ok(),
+        fs::metadata(gemini_root.join(APP_DATA_DIRS[1]).join("daemon"))
+            .and_then(|m| m.modified())
+            .ok(),
+    ];
+
+    let cache_lock = HUB_PORTS_CACHE.get_or_init(|| Mutex::new(HubPortsCache::default()));
+    {
+        let cache = cache_lock.lock().unwrap();
+        let fresh = cache
+            .last_refresh
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+        let pids_ok =
+            cache.ports.is_empty() || cache.live_pids.iter().all(|&pid| is_pid_alive(pid));
+        if fresh && cache.dir_mtimes == cur_mtimes && pids_ok {
+            return cache.ports.clone();
+        }
+    }
+
+    let entries = discover_hub_entries_in(&gemini_root);
+    let mut ports = HashSet::new();
+    let mut live_pids = Vec::new();
+    for c in entries {
+        if let Some(p) = c.info.http_port {
+            ports.insert(p);
+        }
+        if let Some(p) = c.info.https_port {
+            ports.insert(p);
+        }
+        if let Some(pid) = c.info.pid {
+            if !live_pids.contains(&pid) {
+                live_pids.push(pid);
+            }
+        }
+    }
+
+    let mut cache = cache_lock.lock().unwrap();
+    cache.dir_mtimes = cur_mtimes;
+    cache.live_pids = live_pids;
+    cache.ports = ports.clone();
+    cache.last_refresh = Some(Instant::now());
+    ports
 }
 
 pub fn discover_hub_entries() -> Vec<HubDiscoveryCandidate> {
