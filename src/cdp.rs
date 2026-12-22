@@ -2,7 +2,7 @@ use crate::paths::read_port_info;
 use crate::ws::{WsClient, WsEvent};
 use crate::Result;
 use serde::Deserialize;
-use crate::quota::discover_hub_entries;
+use crate::quota::discover_live_hub_ports_cached;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -252,17 +252,11 @@ pub fn filter_antigravity_pages(targets: Vec<CdpTarget>) -> Vec<CdpTarget> {
             && !t.url.contains("launchpad")
             && extract_loopback_http_port(&t.url).is_some()
     });
-    let mut hub_ports: HashSet<u16> = HashSet::new();
-    if needs_hub {
-        for c in discover_hub_entries() {
-            if let Some(p) = c.info.http_port {
-                hub_ports.insert(p);
-            }
-            if let Some(p) = c.info.https_port {
-                hub_ports.insert(p);
-            }
-        }
-    }
+    let hub_ports = if needs_hub {
+        discover_live_hub_ports_cached()
+    } else {
+        HashSet::new()
+    };
     filter_antigravity_pages_with_hub_ports(targets, &hub_ports)
 }
 

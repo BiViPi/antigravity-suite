@@ -5,7 +5,7 @@ use crate::paths::{read_port_info, resolve_antigravity_data_dir, resolve_port_fi
 use crate::quota::fetch_quota_snapshot_json;
 use crate::sys::{is_daemon_pid_alive, register_shutdown_flag, trim_working_set};
 use crate::telemetry::{
-    build_session_telemetry, is_valid_conversation_id, session_watch_paths, DashboardCache,
+    is_valid_conversation_id, session_watch_paths, DashboardCache, SessionTelemetryCache,
 };
 use crate::ws::{WsClient, WsEvent};
 use crate::Result;
@@ -37,7 +37,14 @@ enum SessionCmd {
     Close,
 }
 
+#[derive(Debug, Clone)]
+struct TargetConvState {
+    conv_id: String,
+    needs_push: bool,
+}
+
 type SessionMap = Arc<Mutex<HashMap<String, Sender<SessionCmd>>>>;
+type TargetConvMap = Arc<Mutex<HashMap<String, TargetConvState>>>;
 
 struct PidGuard {
     pid_file: std::path::PathBuf,
@@ -143,8 +150,8 @@ fn spawn_session(
     missing_logged: Arc<AtomicBool>,
     last_quota: Arc<Mutex<Option<String>>>,
     quota_refresh_req: Arc<AtomicBool>,
-    active_conv_id: Arc<Mutex<Option<String>>>,
-    stats_refresh_req: Arc<AtomicBool>,
+    target_convs: TargetConvMap,
+    stats_wake: Arc<AtomicBool>,
     dash_req: Arc<Mutex<Option<(u32, i32, bool)>>>,
     echo_stdout: bool,
 ) {
@@ -152,11 +159,15 @@ fn spawn_session(
     let target_id = target.id.clone();
 
     if let Some(cid) = extract_conversation_id_from_url(&target.url) {
-        let mut guard = active_conv_id.lock().unwrap();
-        if guard.is_none() {
-            *guard = Some(cid);
-            stats_refresh_req.store(true, Ordering::SeqCst);
-        }
+        let mut guard = target_convs.lock().unwrap();
+        guard.insert(
+            target_id.clone(),
+            TargetConvState {
+                conv_id: cid,
+                needs_push: true,
+            },
+        );
+        stats_wake.store(true, Ordering::SeqCst);
     }
 
     {
@@ -173,6 +184,7 @@ fn spawn_session(
         .stack_size(256 * 1024);
 
     let sessions_cleanup = Arc::clone(&sessions);
+    let target_convs_cleanup = Arc::clone(&target_convs);
     let id_cleanup = target_id.clone();
     let res = builder.spawn(move || {
         run_session_loop(
@@ -183,17 +195,19 @@ fn spawn_session(
             &missing_logged,
             &last_quota,
             &quota_refresh_req,
-            &active_conv_id,
-            &stats_refresh_req,
+            &target_convs,
+            &stats_wake,
             &dash_req,
             echo_stdout,
         );
         sessions.lock().unwrap().remove(&target_id);
+        target_convs.lock().unwrap().remove(&target_id);
         trim_working_set();
     });
 
     if res.is_err() {
         sessions_cleanup.lock().unwrap().remove(&id_cleanup);
+        target_convs_cleanup.lock().unwrap().remove(&id_cleanup);
     }
 }
 
@@ -263,8 +277,8 @@ fn run_session_loop(
     missing_logged: &AtomicBool,
     last_quota: &Arc<Mutex<Option<String>>>,
     quota_refresh_req: &Arc<AtomicBool>,
-    active_conv_id: &Arc<Mutex<Option<String>>>,
-    stats_refresh_req: &Arc<AtomicBool>,
+    target_convs: &TargetConvMap,
+    stats_wake: &Arc<AtomicBool>,
     dash_req: &Arc<Mutex<Option<(u32, i32, bool)>>>,
     echo_stdout: bool,
 ) {
@@ -478,8 +492,14 @@ fn run_session_loop(
                     if let Ok(val) = serde_json::from_str::<Value>(raw_payload) {
                         if let Some(cid) = val.get("conversationId").and_then(Value::as_str) {
                             if is_valid_conversation_id(cid) {
-                                *active_conv_id.lock().unwrap() = Some(cid.to_string());
-                                stats_refresh_req.store(true, Ordering::SeqCst);
+                                target_convs.lock().unwrap().insert(
+                                    target.id.clone(),
+                                    TargetConvState {
+                                        conv_id: cid.to_string(),
+                                        needs_push: true,
+                                    },
+                                );
+                                stats_wake.store(true, Ordering::SeqCst);
                             }
                         }
                     }
@@ -577,11 +597,12 @@ fn run_session_loop(
     ws.close();
 }
 
-fn close_all_sessions(sessions: &SessionMap) {
+fn close_all_sessions(sessions: &SessionMap, target_convs: &TargetConvMap) {
     let mut map = sessions.lock().unwrap();
     for (_id, tx) in map.drain() {
         let _ = tx.send(SessionCmd::Close);
     }
+    target_convs.lock().unwrap().clear();
 }
 
 pub fn run(opts: DaemonOptions) -> Result<()> {
@@ -601,11 +622,11 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     let mut last_quota_fetch: Option<Instant> = None;
 
     let agy_data_dir = Arc::new(resolve_antigravity_data_dir());
-    let active_conv_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let stats_refresh_req = Arc::new(AtomicBool::new(false));
+    let target_convs: TargetConvMap = Arc::new(Mutex::new(HashMap::new()));
+    let stats_wake = Arc::new(AtomicBool::new(false));
     let stats_in_flight = Arc::new(AtomicBool::new(false));
-    let mut last_conv_checked: Option<String> = None;
-    let mut last_conv_stamps: [Option<(SystemTime, u64)>; 3] = [None, None, None];
+    let session_cache = Arc::new(Mutex::new(SessionTelemetryCache::default()));
+    let mut last_conv_stamps: HashMap<String, [Option<(SystemTime, u64)>; 3]> = HashMap::new();
     let mut last_stats_scan = Instant::now() - Duration::from_secs(5);
 
     let dash_req: Arc<Mutex<Option<(u32, i32, bool)>>> = Arc::new(Mutex::new(None));
@@ -705,7 +726,7 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
             match read_port_info() {
                 Some(info) => {
                     if last_port.is_some() && last_port != Some(info.port) {
-                        close_all_sessions(&sessions);
+                        close_all_sessions(&sessions, &target_convs);
                     }
                     last_port = Some(info.port);
 
@@ -727,6 +748,7 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                                 }
                             }
                         }
+                        target_convs.lock().unwrap().retain(|id, _| live_ids.contains(id));
 
                         for page in pages {
                             let already = sessions.lock().unwrap().contains_key(&page.id);
@@ -738,8 +760,8 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                                     Arc::clone(&missing_logged),
                                     Arc::clone(&last_quota),
                                     Arc::clone(&quota_refresh_req),
-                                    Arc::clone(&active_conv_id),
-                                    Arc::clone(&stats_refresh_req),
+                                    Arc::clone(&target_convs),
+                                    Arc::clone(&stats_wake),
                                     Arc::clone(&dash_req),
                                     opts.echo_stdout,
                                 );
@@ -749,7 +771,7 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                 }
                 None => {
                     if last_port.is_some() {
-                        close_all_sessions(&sessions);
+                        close_all_sessions(&sessions, &target_convs);
                         last_port = None;
                         trim_working_set();
                     }
@@ -787,46 +809,95 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
                 }
             }
 
-            // Watch active conversation's .db / .db-wal / transcript.jsonl stamps and push live stats only on change.
-            if last_stats_scan.elapsed() >= Duration::from_millis(1800)
-                || stats_refresh_req.load(Ordering::Relaxed)
+            // Watch each window's active conversation stamps incrementally and send stats only to matching targets.
+            if !stats_in_flight.load(Ordering::Acquire)
+                && (last_stats_scan.elapsed() >= Duration::from_millis(3000)
+                    || stats_wake.load(Ordering::Relaxed))
             {
                 last_stats_scan = Instant::now();
-                let cid_opt = active_conv_id.lock().unwrap().clone();
-                if let Some(cid) = cid_opt {
+                stats_wake.store(false, Ordering::SeqCst);
+
+                let mut grouped: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+                {
+                    let mut guard = target_convs.lock().unwrap();
+                    for (tid, st) in guard.iter_mut() {
+                        let entry = grouped
+                            .entry(st.conv_id.clone())
+                            .or_insert_with(|| (Vec::new(), Vec::new()));
+                        entry.0.push(tid.clone());
+                        if st.needs_push {
+                            entry.1.push(tid.clone());
+                            st.needs_push = false;
+                        }
+                    }
+                }
+
+                let active_cids: HashSet<String> = grouped.keys().cloned().collect();
+                last_conv_stamps.retain(|cid, _| active_cids.contains(cid));
+
+                let mut work_items: Vec<(String, Vec<String>, [Option<(SystemTime, u64)>; 3], bool)> =
+                    Vec::new();
+                for (cid, (all_targets, push_targets)) in grouped {
                     let watch_paths = session_watch_paths(&agy_data_dir, &cid);
                     let cur_stamps = [
                         file_stamp(&watch_paths[0]),
                         file_stamp(&watch_paths[1]),
                         file_stamp(&watch_paths[2]),
                     ];
-                    let forced_stats = stats_refresh_req.swap(false, Ordering::SeqCst);
-                    let changed = forced_stats
-                        || last_conv_checked.as_deref() != Some(cid.as_str())
-                        || cur_stamps != last_conv_stamps;
-                    if changed && !stats_in_flight.swap(true, Ordering::SeqCst) {
-                        last_conv_checked = Some(cid.clone());
-                        last_conv_stamps = cur_stamps;
-                        let data_dir = Arc::clone(&agy_data_dir);
-                        let s_sessions = Arc::clone(&sessions);
-                        let s_flag = Arc::clone(&stats_in_flight);
-                        let spawned = thread::Builder::new()
-                            .name("session-stats".into())
-                            .stack_size(2 * 1024 * 1024)
-                            .spawn(move || {
-                                let tel = build_session_telemetry(&data_dir, &cid);
-                                if let Ok(json) = serde_json::to_string(&tel) {
+                    let files_changed = last_conv_stamps.get(&cid) != Some(&cur_stamps);
+                    if files_changed {
+                        work_items.push((cid, all_targets, cur_stamps, true));
+                    } else if !push_targets.is_empty() {
+                        work_items.push((cid, push_targets, cur_stamps, false));
+                    }
+                }
+
+                if !work_items.is_empty() && !stats_in_flight.swap(true, Ordering::SeqCst) {
+                    let mut updated_cids: Vec<String> = Vec::new();
+                    for (cid, _, cur_stamps, files_changed) in &work_items {
+                        if *files_changed {
+                            last_conv_stamps.insert(cid.clone(), *cur_stamps);
+                            updated_cids.push(cid.clone());
+                        }
+                    }
+                    let data_dir = Arc::clone(&agy_data_dir);
+                    let s_cache = Arc::clone(&session_cache);
+                    let s_sessions = Arc::clone(&sessions);
+                    let s_flag = Arc::clone(&stats_in_flight);
+                    let spawned = thread::Builder::new()
+                        .name("session-stats".into())
+                        .stack_size(2 * 1024 * 1024)
+                        .spawn(move || {
+                            let mut any_did_io = false;
+                            for (cid, recipients, _, _) in work_items {
+                                let (json_opt, did_io) = {
+                                    let mut cache = s_cache.lock().unwrap();
+                                    cache.get_or_update_json(&data_dir, &cid)
+                                };
+                                any_did_io |= did_io;
+                                if let Some(json) = json_opt {
                                     let map = s_sessions.lock().unwrap();
-                                    for tx in map.values() {
-                                        let _ = tx.send(SessionCmd::SyncSessionStats(json.clone()));
+                                    for tid in recipients {
+                                        if let Some(tx) = map.get(&tid) {
+                                            let _ = tx.send(SessionCmd::SyncSessionStats(json.clone()));
+                                        }
                                     }
                                 }
+                            }
+                            {
+                                let mut cache = s_cache.lock().unwrap();
+                                cache.retain_conversations(&active_cids);
+                            }
+                            if any_did_io {
                                 trim_working_set();
-                                s_flag.store(false, Ordering::SeqCst);
-                            });
-                        if spawned.is_err() {
-                            stats_in_flight.store(false, Ordering::SeqCst);
+                            }
+                            s_flag.store(false, Ordering::SeqCst);
+                        });
+                    if spawned.is_err() {
+                        for cid in updated_cids {
+                            last_conv_stamps.remove(&cid);
                         }
+                        stats_in_flight.store(false, Ordering::SeqCst);
                     }
                 }
             }
@@ -867,7 +938,7 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     }
 
     append_log(&paths.log_file, "Shutting down daemon cleanly.", opts.echo_stdout);
-    close_all_sessions(&sessions);
+    close_all_sessions(&sessions, &target_convs);
     thread::sleep(Duration::from_millis(120));
     Ok(())
 }
